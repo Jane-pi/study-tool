@@ -207,7 +207,10 @@ textarea.copybox{font-size:.85rem}
   display:flex;flex-direction:column;background:var(--surface2);color:var(--text)}
 button.flip-face{width:100%;text-align:center;cursor:pointer}
 button.flip-face:hover{border-color:var(--accent)}
-.flip-face.back{transform:rotateY(180deg);background:var(--green-bg);border-color:var(--green)}
+.flip-face.back{transform:rotateY(180deg);background:var(--green-bg);border-color:var(--green);cursor:pointer}
+.flip-inner.is-flipped .flip-face.front{pointer-events:none}
+.flip-inner:not(.is-flipped) .flip-face.back{pointer-events:none}
+.flip-face:focus-visible{outline:3px solid var(--amber);outline-offset:2px}
 .flip-face .flex{justify-content:center}
 .flip-prompt{color:var(--dim);font-weight:700;margin-top:18px}
 .flip-main{font-size:clamp(2rem,8vw,3rem);font-weight:800;font-family:var(--serif);
@@ -404,7 +407,9 @@ function save(){
   catch(e){ showNotice("儲存失敗：瀏覽器空間可能不足，請先匯出備份。", true); }
 }
 
-/* 間隔重複：grade 0忘記回第一階 1模糊隔天 2記得進一階 3熟練跳一階 */
+/* 間隔重複：grade 0忘記回第一階 1模糊隔天 2記得進一階 3熟練跳一階。
+   考試答錯／錯題的 grade 0 走這裡（明天再來）；到期複習翻字卡的「忘記」
+   改走 gradeReviewCard：回第一階、到期日今天、本場佇列後段再出現。 */
 function ladderSchedule(grade, stage, repetitions, ladder){
   var maxStage=ladder.length, nextStage, interval;
   if(grade===0){ nextStage=1; interval=ladder[0]; }
@@ -426,13 +431,104 @@ var ui = { tab:"today", notice:"", noticeErr:false, reviewWordId:null, showAnswe
   wordReviewMode:"mixed", wordReviewDirs:{},
   phraseReviewMode:"mixed", phraseReviewDirs:{},
   wordStudyGroup:null, wordStudyId:null, phraseStudyGroup:null, phraseStudyId:null, grammarStudyId:null,
-  collocationStudyGroup:null, collocationStudyId:null };
+  collocationStudyGroup:null, collocationStudyId:null,
+  wordFlipId:null, wordAnswerSeenId:null, wordReviewQueue:null,
+  phraseFlipId:null, phraseAnswerSeenId:null, phraseReviewQueue:null,
+  collocationFlipId:null, collocationAnswerSeenId:null, collocationReviewQueue:null };
 var TABS = [
   {id:"today",label:"今日",icon:"📅"},{id:"tasks",label:"進度",icon:"☑️"},
   {id:"vocab",label:"英文",icon:"🔤"},{id:"mistakes",label:"錯題",icon:"📝"},
   {id:"chinese",label:"國文",icon:"📖"},{id:"ask",label:"提問",icon:"💬"}
 ];
 function showNotice(msg,isErr){ ui.notice=msg; ui.noticeErr=!!isErr; render(); window.scrollTo({top:0,behavior:"smooth"}); }
+
+/* 到期複習翻字卡（單字／搭配詞／片語共用）：
+   - 點卡片正面↔背面來回翻，不限次數；第一次翻到背面後自評按鈕出現，
+     之後翻回正面也保留，可再想一次再評。翻面直接切換 DOM class，
+     讓 3D 翻轉動畫真的播放，不整頁重繪。
+   - 「忘記」回第一階、到期日改今天（不是明天），並排回本場佇列後段
+     （隔 3 張；不足 3 張就排最後，只剩它就馬上再出現），本場等等再看一次。
+     再次忘記就再排回去，直到評為模糊／記得／熟練才離開本場佇列；
+     最終自評決定排程（模糊隔天、記得從第一階進一階、熟練跳一階）。
+     中途離開也沒關係：到期日是今天，下次打開仍會出現。
+   佇列只存在 ui（本場），不寫入紀錄；既有紀錄欄位不變，文法不套用。 */
+var REVIEW_TOPICS={
+  word:{show:"showAnswer",flipId:"wordFlipId",seenId:"wordAnswerSeenId",queue:"wordReviewQueue",
+    reviewId:"reviewWordId",dirs:"wordReviewDirs",inner:"flip-inner-word",
+    gradeArea:"grade-area-word",flipBtn:"flip-btn-word"},
+  phrase:{show:"showPhraseAnswer",flipId:"phraseFlipId",seenId:"phraseAnswerSeenId",queue:"phraseReviewQueue",
+    reviewId:"reviewPhraseId",dirs:"phraseReviewDirs",inner:"flip-inner-phrase",
+    gradeArea:"grade-area-phrase",flipBtn:"flip-btn-phrase"},
+  collocation:{show:"showCollocationAnswer",flipId:"collocationFlipId",seenId:"collocationAnswerSeenId",
+    queue:"collocationReviewQueue",reviewId:"reviewCollocationId",dirs:"collocationReviewDirs",
+    inner:"flip-inner-collocation",gradeArea:"grade-area-collocation",flipBtn:"flip-btn-collocation"}
+};
+function reviewQueueState(topic){
+  var key=REVIEW_TOPICS[topic].queue;
+  if(!ui[key]) ui[key]={queue:[],forgetCounts:{}};
+  return ui[key];
+}
+function syncReviewQueue(topic,due){
+  var st=reviewQueueState(topic), dueIds={};
+  due.forEach(function(item){ dueIds[item.id]=1; });
+  st.queue=st.queue.filter(function(id){ return dueIds[id]; });
+  due.forEach(function(item){ if(st.queue.indexOf(item.id)<0) st.queue.push(item.id); });
+  return st;
+}
+function resetReviewFlip(topic){
+  var c=REVIEW_TOPICS[topic];
+  ui[c.show]=false; ui[c.flipId]=null; ui[c.seenId]=null;
+}
+function toggleReviewFlip(topic,id){
+  var c=REVIEW_TOPICS[topic];
+  var nowFlipped=!(ui[c.show]&&ui[c.flipId]===id);
+  ui[c.show]=nowFlipped; ui[c.flipId]=id;
+  if(nowFlipped) ui[c.seenId]=id;
+  var inner=document.getElementById(c.inner);
+  if(!inner){ render(); return; }
+  inner.classList.toggle("is-flipped",nowFlipped);
+  var front=inner.querySelector(".flip-face.front"), back=inner.querySelector(".flip-face.back");
+  if(front){ front.setAttribute("aria-hidden",nowFlipped?"true":"false"); front.tabIndex=nowFlipped?-1:0; }
+  if(back){ back.setAttribute("aria-hidden",nowFlipped?"false":"true"); back.tabIndex=nowFlipped?0:-1; }
+  var gradeArea=document.getElementById(c.gradeArea);
+  if(gradeArea&&ui[c.seenId]===id) gradeArea.style.display="";
+  var btn=document.getElementById(c.flipBtn);
+  if(btn) btn.textContent=nowFlipped?"↩ 翻回正面再想一次":"↻ 翻到背面看答案";
+}
+function reviewGradeHtml(topic,action,id,seen,flipped){
+  var c=REVIEW_TOPICS[topic];
+  return '<div id="'+c.gradeArea+'"'+(seen?"":' style="display:none"')+'>'+
+    '<p class="dim small" style="margin-top:12px;font-weight:700">剛才想得起來嗎？選一個自評（翻回正面再想一次，自評按鈕也會留著）：</p>'+
+    '<div class="btn-row grade-row">'+
+    '<button type="button" class="btn danger" data-action="'+action+'" data-id="'+id+'" data-grade="0">忘記（回第一階・今天再看）</button>'+
+    '<button type="button" class="btn" data-action="'+action+'" data-id="'+id+'" data-grade="1">模糊（隔天再來）</button>'+
+    '<button type="button" class="btn primary" data-action="'+action+'" data-id="'+id+'" data-grade="2">記得（進一階）</button>'+
+    '<button type="button" class="btn" data-action="'+action+'" data-id="'+id+'" data-grade="3">熟練（跳一階）</button></div></div>'+
+    '<div class="btn-row"><button type="button" class="btn'+(seen?"":" primary")+'" id="'+c.flipBtn+
+    '" data-action="'+action.replace("-grade","-flip")+'" data-id="'+id+'">'+
+    (flipped?"↩ 翻回正面再想一次":seen?"↻ 翻到背面看答案":"翻面看答案")+'</button></div>';
+}
+function gradeReviewCard(topic,item,grade,label){
+  var c=REVIEW_TOPICS[topic], st=reviewQueueState(topic);
+  st.queue=st.queue.filter(function(id){ return id!==item.id; });
+  resetReviewFlip(topic);
+  if(grade===0){
+    item.stage=1; item.intervalDays=0; item.repetitions=(item.repetitions||0)+1;
+    item.dueDate=todayStr(); item.lastGrade=0; save();
+    var count=(st.forgetCounts[item.id]||0)+1; st.forgetCounts[item.id]=count;
+    st.queue.splice(Math.min(3,st.queue.length),0,item.id);
+    ui[c.reviewId]=st.queue[0]||null;
+    showNotice(label+" 回第一階，今天等等會再出現一次（本場第 "+count+" 次忘記）。中途離開也沒關係，它的到期日是今天，下次打開還會出現。");
+    return;
+  }
+  var s=ladderSchedule(grade,item.stage||0,item.repetitions||0,WORD_LADDER);
+  item.stage=s.stage; item.intervalDays=s.intervalDays; item.repetitions=s.repetitions;
+  item.dueDate=s.dueDate; item.lastGrade=grade; save();
+  delete st.forgetCounts[item.id];
+  if(ui[c.dirs]) delete ui[c.dirs][item.id];
+  ui[c.reviewId]=st.queue[0]||null;
+  showNotice(label+" 已排到 "+s.dueDate+" 複習（第 "+s.stage+" 階，間隔 "+s.intervalDays+" 天）。");
+}
 function copyText(text,okMsg){
   function done(ok){ showNotice(ok?(okMsg||"已複製，貼給家長傳過去就好。"):"複製失敗，請長按選取文字手動複製。",!ok); }
   if(navigator.clipboard&&navigator.clipboard.writeText){
@@ -2110,7 +2206,8 @@ function viewVocab(){
         .sort(function(a,b){return a.dueDate<b.dueDate?-1:1;})[0];
       html+='<p class="empty">今天到期的都複習完了 ✓'+(next?"下一個是 "+esc(next.word)+"，"+esc(next.dueDate)+" 到期。":"")+'</p>';
     }else{
-      var cur=due.filter(function(w){return w.id===ui.reviewWordId;})[0]||due[0];
+      var reviewState=syncReviewQueue("word",due);
+      var cur=due.filter(function(w){return w.id===reviewState.queue[0];})[0]||due[0];
       var curInfo=wordGroupInfo(cur);
       if(!ui.wordReviewDirs) ui.wordReviewDirs={};
       var dir=reviewDirection(ui.wordReviewMode||"mixed",ui.wordReviewDirs,due,cur);
@@ -2120,25 +2217,27 @@ function viewVocab(){
       var frontText=zhToEn?(cur.meaningZh||"（尚無中文意思）"):cur.word;
       var frontSub=zhToEn?(cur.pos||""):[cur.phonetic,cur.pos].filter(Boolean).join("・");
       var backText=zhToEn?cur.word:(cur.meaningZh||"（尚無中文意思）");
-      var flipped=!!ui.showAnswer;
+      var flipped=!!ui.showAnswer&&ui.wordFlipId===cur.id;
+      var seenAnswer=ui.wordAnswerSeenId===cur.id;
       var tags='<span class="tag navy">'+dirLabel+'</span>'+
         '<span class="tag">'+esc(curInfo.category)+'</span><span class="tag">第 '+curInfo.groupNumber+' 組</span>'+
-        '<span class="tag red">第 '+cur.stage+' 階・今天到期</span>';
+        '<span class="tag red">第 '+cur.stage+' 階・今天到期</span>'+
+        (reviewState.forgetCounts[cur.id]?'<span class="tag amber">本場已忘記 '+reviewState.forgetCounts[cur.id]+' 次・回第一階</span>':"");
       var kv=""; [["KK 音標",cur.phonetic],["詞性",cur.pos],["字首",cur.prefix],["字根",cur.root],
         ["字尾",cur.suffix],["衍生詞",cur.derivatives],["同義詞",cur.synonyms],["相反詞",cur.antonyms]
       ].forEach(function(pair){
         if(pair[1]) kv+="<dt>"+pair[0]+"</dt><dd>"+esc(pair[1])+"</dd>";
       });
-      html+='<p class="dim small">像翻字卡一樣：先在心裡想好答案，再點卡片翻面自評。混合模式會中英交錯出現。</p>'+
-        '<div class="flip-scene"><div class="flip-inner'+(flipped?" is-flipped":"")+'">'+
-        '<button type="button" class="flip-face front" data-action="word-flip" '+
+      html+='<p class="dim small">像翻字卡一樣：先在心裡想好答案，再點卡片翻面；點背面可以翻回正面，來回翻不限次數。第一次翻到背面後自評按鈕會出現，翻回正面也留著。按「忘記」會回第一階、今天等等在本場後段再出現，直到評為模糊／記得／熟練；中途離開到期日也是今天，下次打開還會出現。混合模式會中英交錯出現。</p>'+
+        '<div class="flip-scene"><div class="flip-inner'+(flipped?" is-flipped":"")+'" id="flip-inner-word">'+
+        '<button type="button" class="flip-face front" data-action="word-flip" data-id="'+cur.id+'" '+
           'aria-label="翻面看答案（'+dirLabel+'）"'+(flipped?' aria-hidden="true" tabindex="-1"':"")+'>'+
           '<span class="flex">'+tags+'</span>'+
           '<span class="flip-prompt">'+(zhToEn?"想一想：英文單字怎麼說、怎麼拼？":"想一想：中文意思是什麼？")+'</span>'+
           '<span class="flip-main">'+esc(frontText)+
             (frontSub?'<span class="flip-sub">'+esc(frontSub)+'</span>':"")+'</span>'+
           '<span class="flip-hint">點卡片翻面看答案 ↻</span></button>'+
-        '<div class="flip-face back"'+(flipped?"":' aria-hidden="true"')+'>'+
+        '<div class="flip-face back" role="button" data-action="word-flip" data-id="'+cur.id+'" aria-label="翻回正面" tabindex="'+(flipped?"0":"-1")+'"'+(flipped?"":' aria-hidden="true"')+'>'+
           '<div class="flex">'+tags+'</div>'+
           '<p class="flip-prompt" style="text-align:center">答案</p>'+
           '<p class="flip-main" style="text-align:center">'+esc(backText)+'</p>'+
@@ -2148,19 +2247,10 @@ function viewVocab(){
             return '<div class="example"><p class="en">'+esc(stripMarkers(ex.en))+'</p>'+
               (ex.zh?'<p class="dim small">'+esc(ex.zh)+'</p>':"")+'</div>';
           }).join(""):'<div class="example"><p class="dim">例句（尚無，等家長【英文包】／【單字包】補齊）</p></div>')+
-        '</div></div></div>';
-      if(flipped){
-        html+='<p class="dim small" style="margin-top:12px;font-weight:700">剛才想得起來嗎？選一個自評，排程照舊：</p>'+
-          '<div class="btn-row grade-row">'+
-          '<button type="button" class="btn danger" data-action="word-grade" data-id="'+cur.id+'" data-grade="0">忘記（回第一階）</button>'+
-          '<button type="button" class="btn" data-action="word-grade" data-id="'+cur.id+'" data-grade="1">模糊（隔天再來）</button>'+
-          '<button type="button" class="btn primary" data-action="word-grade" data-id="'+cur.id+'" data-grade="2">記得（進一階）</button>'+
-          '<button type="button" class="btn" data-action="word-grade" data-id="'+cur.id+'" data-grade="3">熟練（跳一階）</button></div>'+
-          '<div class="btn-row"><button type="button" class="btn" data-action="word-flip">↩ 翻回正面再想一次</button></div>';
-      }else{
-        html+='<div class="btn-row"><button type="button" class="btn primary" data-action="word-flip">翻面看答案</button></div>';
-      }
-      if(due.length>1) html+='<p class="dim small" style="margin-top:8px">後面還有 '+(due.length-1)+' 個到期，評完這張自動換下一張。</p>';
+        '<p class="flip-hint" style="text-align:center">點卡片翻回正面 ↩</p></div></div></div>';
+      html+=reviewGradeHtml("word","word-grade",cur.id,seenAnswer,flipped);
+      if(reviewState.queue.length>1) html+='<p class="dim small" style="margin-top:8px">本場後面還有 '+(reviewState.queue.length-1)+' 張（包含忘記後排回來的卡），評完這張自動換下一張。</p>';
+      else if(reviewState.forgetCounts[cur.id]) html+='<p class="dim small" style="margin-top:8px">這張是本場最後一張；再按忘記會馬上再出現一次，直到評為模糊／記得／熟練。</p>';
     }
   }
   html+='</section>';
@@ -2408,7 +2498,8 @@ function viewPhrases(){
     html+=reviewModeHtml("phrase-review-mode",ui.phraseReviewMode,"片語複習方向模式");
     if(!due.length) html+='<p class="empty">今天到期的片語都複習完了 ✓</p>';
     else{
-      var cur=due.filter(function(ph){return ph.id===ui.reviewPhraseId;})[0]||due[0];
+      var reviewState=syncReviewQueue("phrase",due);
+      var cur=due.filter(function(ph){return ph.id===reviewState.queue[0];})[0]||due[0];
       var curInfo=phraseGroupInfo(cur);
       if(!ui.phraseReviewDirs) ui.phraseReviewDirs={};
       var dir=reviewDirection(ui.phraseReviewMode||"mixed",ui.phraseReviewDirs,due,cur);
@@ -2416,19 +2507,21 @@ function viewPhrases(){
       var dirLabel=zhToEn?"中文 → 英文":"英文 → 中文";
       var frontText=zhToEn?(cur.meaningZh||"（尚無中文意思）"):cur.phrase;
       var backText=zhToEn?cur.phrase:(cur.meaningZh||"（尚無中文意思）");
-      var flipped=!!ui.showPhraseAnswer;
+      var flipped=!!ui.showPhraseAnswer&&ui.phraseFlipId===cur.id;
+      var seenAnswer=ui.phraseAnswerSeenId===cur.id;
       var tags='<span class="tag navy">'+dirLabel+'</span>'+
         '<span class="tag">'+esc(curInfo.category)+'</span><span class="tag">第 '+curInfo.groupNumber+' 組</span>'+
-        '<span class="tag red">第 '+cur.stage+' 階・今天到期</span>';
-      html+='<p class="dim small">像翻字卡一樣：先在心裡想好答案，再點卡片翻面自評。混合模式會中英交錯出現。</p>'+
-        '<div class="flip-scene"><div class="flip-inner'+(flipped?" is-flipped":"")+'">'+
-        '<button type="button" class="flip-face front" data-action="phrase-flip" '+
+        '<span class="tag red">第 '+cur.stage+' 階・今天到期</span>'+
+        (reviewState.forgetCounts[cur.id]?'<span class="tag amber">本場已忘記 '+reviewState.forgetCounts[cur.id]+' 次・回第一階</span>':"");
+      html+='<p class="dim small">像翻字卡一樣：先在心裡想好答案，再點卡片翻面；點背面可以翻回正面，來回翻不限次數。第一次翻到背面後自評按鈕會出現，翻回正面也留著。按「忘記」會回第一階、今天等等在本場後段再出現，直到評為模糊／記得／熟練；中途離開到期日也是今天，下次打開還會出現。混合模式會中英交錯出現。</p>'+
+        '<div class="flip-scene"><div class="flip-inner'+(flipped?" is-flipped":"")+'" id="flip-inner-phrase">'+
+        '<button type="button" class="flip-face front" data-action="phrase-flip" data-id="'+cur.id+'" '+
           'aria-label="翻面看答案（'+dirLabel+'）"'+(flipped?' aria-hidden="true" tabindex="-1"':"")+'>'+
           '<span class="flex">'+tags+'</span>'+
           '<span class="flip-prompt">'+(zhToEn?"想一想：英文片語怎麼說？":"想一想：中文意思是什麼？")+'</span>'+
           '<span class="flip-main">'+esc(frontText)+'</span>'+
           '<span class="flip-hint">點卡片翻面看答案 ↻</span></button>'+
-        '<div class="flip-face back"'+(flipped?"":' aria-hidden="true"')+'>'+
+        '<div class="flip-face back" role="button" data-action="phrase-flip" data-id="'+cur.id+'" aria-label="翻回正面" tabindex="'+(flipped?"0":"-1")+'"'+(flipped?"":' aria-hidden="true"')+'>'+
           '<div class="flex">'+tags+'</div>'+
           '<p class="flip-prompt" style="text-align:center">答案</p>'+
           '<p class="flip-main" style="text-align:center">'+esc(backText)+'</p>'+
@@ -2439,19 +2532,10 @@ function viewPhrases(){
             return '<div class="example"><p class="en">'+esc(stripMarkers(ex.en))+'</p>'+
               (ex.zh?'<p class="dim small">'+esc(ex.zh)+'</p>':"")+'</div>';
           }).join(""):'<div class="example"><p class="dim">例句（尚無，等家長【英文包】／【片語包】補齊）</p></div>')+
-        '</div></div></div>';
-      if(flipped){
-        html+='<p class="dim small" style="margin-top:12px;font-weight:700">剛才想得起來嗎？選一個自評，排程照舊：</p>'+
-          '<div class="btn-row grade-row">'+
-          '<button type="button" class="btn danger" data-action="phrase-grade" data-id="'+cur.id+'" data-grade="0">忘記（回第一階）</button>'+
-          '<button type="button" class="btn" data-action="phrase-grade" data-id="'+cur.id+'" data-grade="1">模糊（隔天再來）</button>'+
-          '<button type="button" class="btn primary" data-action="phrase-grade" data-id="'+cur.id+'" data-grade="2">記得（進一階）</button>'+
-          '<button type="button" class="btn" data-action="phrase-grade" data-id="'+cur.id+'" data-grade="3">熟練（跳一階）</button></div>'+
-          '<div class="btn-row"><button type="button" class="btn" data-action="phrase-flip">↩ 翻回正面再想一次</button></div>';
-      }else{
-        html+='<div class="btn-row"><button type="button" class="btn primary" data-action="phrase-flip">翻面看答案</button></div>';
-      }
-      if(due.length>1) html+='<p class="dim small" style="margin-top:8px">後面還有 '+(due.length-1)+' 個到期，評完這張自動換下一張。</p>';
+        '<p class="flip-hint" style="text-align:center">點卡片翻回正面 ↩</p></div></div></div>';
+      html+=reviewGradeHtml("phrase","phrase-grade",cur.id,seenAnswer,flipped);
+      if(reviewState.queue.length>1) html+='<p class="dim small" style="margin-top:8px">本場後面還有 '+(reviewState.queue.length-1)+' 張（包含忘記後排回來的卡），評完這張自動換下一張。</p>';
+      else if(reviewState.forgetCounts[cur.id]) html+='<p class="dim small" style="margin-top:8px">這張是本場最後一張；再按忘記會馬上再出現一次，直到評為模糊／記得／熟練。</p>';
     }
   }
   html+='</section>';
@@ -2688,26 +2772,29 @@ function viewCollocations(){
     html+=collocationReviewModeHtml();
     if(!due.length) html+='<p class="empty">今天到期的搭配詞都複習完了 ✓</p>';
     else{
-      var cur=due.filter(function(co){return co.id===ui.reviewCollocationId;})[0]||due[0];
+      var reviewState=syncReviewQueue("collocation",due);
+      var cur=due.filter(function(co){return co.id===reviewState.queue[0];})[0]||due[0];
       var curInfo=collocationGroupInfo(cur);
       var dir=collocationReviewDirection(due,cur);
       var zhToEn=dir==="zh-en";
       var dirLabel=zhToEn?"中文 → 英文":"英文 → 中文";
       var frontText=zhToEn?(cur.meaningZh||"（尚無中文意思）"):cur.collocation;
       var backText=zhToEn?cur.collocation:(cur.meaningZh||"（尚無中文意思）");
-      var flipped=!!ui.showCollocationAnswer;
+      var flipped=!!ui.showCollocationAnswer&&ui.collocationFlipId===cur.id;
+      var seenAnswer=ui.collocationAnswerSeenId===cur.id;
       var tags='<span class="tag navy">'+dirLabel+'</span>'+
         '<span class="tag">'+esc(curInfo.category)+'</span><span class="tag">第 '+curInfo.groupNumber+' 組</span>'+
-        '<span class="tag red">第 '+cur.stage+' 階・今天到期</span>';
-      html+='<p class="dim small">像翻字卡一樣：先在心裡想好答案，再點卡片翻面自評。混合模式會中英交錯出現。</p>'+
-        '<div class="flip-scene"><div class="flip-inner'+(flipped?" is-flipped":"")+'">'+
-        '<button type="button" class="flip-face front" data-action="collocation-flip" '+
+        '<span class="tag red">第 '+cur.stage+' 階・今天到期</span>'+
+        (reviewState.forgetCounts[cur.id]?'<span class="tag amber">本場已忘記 '+reviewState.forgetCounts[cur.id]+' 次・回第一階</span>':"");
+      html+='<p class="dim small">像翻字卡一樣：先在心裡想好答案，再點卡片翻面；點背面可以翻回正面，來回翻不限次數。第一次翻到背面後自評按鈕會出現，翻回正面也留著。按「忘記」會回第一階、今天等等在本場後段再出現，直到評為模糊／記得／熟練；中途離開到期日也是今天，下次打開還會出現。混合模式會中英交錯出現。</p>'+
+        '<div class="flip-scene"><div class="flip-inner'+(flipped?" is-flipped":"")+'" id="flip-inner-collocation">'+
+        '<button type="button" class="flip-face front" data-action="collocation-flip" data-id="'+cur.id+'" '+
           'aria-label="翻面看答案（'+dirLabel+'）"'+(flipped?' aria-hidden="true" tabindex="-1"':"")+'>'+
           '<span class="flex">'+tags+'</span>'+
           '<span class="flip-prompt">'+(zhToEn?"想一想：英文搭配詞怎麼說？":"想一想：中文意思是什麼？")+'</span>'+
           '<span class="flip-main">'+esc(frontText)+'</span>'+
           '<span class="flip-hint">點卡片翻面看答案 ↻</span></button>'+
-        '<div class="flip-face back"'+(flipped?"":' aria-hidden="true"')+'>'+
+        '<div class="flip-face back" role="button" data-action="collocation-flip" data-id="'+cur.id+'" aria-label="翻回正面" tabindex="'+(flipped?"0":"-1")+'"'+(flipped?"":' aria-hidden="true"')+'>'+
           '<div class="flex">'+tags+'</div>'+
           '<p class="flip-prompt" style="text-align:center">答案</p>'+
           '<p class="flip-main" style="text-align:center">'+esc(backText)+'</p>'+
@@ -2718,19 +2805,10 @@ function viewCollocations(){
             return '<div class="example"><p class="en">'+esc(stripMarkers(ex.en))+'</p>'+
               (ex.zh?'<p class="dim small">'+esc(ex.zh)+'</p>':"")+'</div>';
           }).join(""):'<div class="example"><p class="dim">例句（尚無，等家長【英文包】／【搭配詞包】補齊）</p></div>')+
-        '</div></div></div>';
-      if(flipped){
-        html+='<p class="dim small" style="margin-top:12px;font-weight:700">剛才想得起來嗎？選一個自評，排程照舊：</p>'+
-          '<div class="btn-row grade-row">'+
-          '<button type="button" class="btn danger" data-action="collocation-grade" data-id="'+cur.id+'" data-grade="0">忘記（回第一階）</button>'+
-          '<button type="button" class="btn" data-action="collocation-grade" data-id="'+cur.id+'" data-grade="1">模糊（隔天再來）</button>'+
-          '<button type="button" class="btn primary" data-action="collocation-grade" data-id="'+cur.id+'" data-grade="2">記得（進一階）</button>'+
-          '<button type="button" class="btn" data-action="collocation-grade" data-id="'+cur.id+'" data-grade="3">熟練（跳一階）</button></div>'+
-          '<div class="btn-row"><button type="button" class="btn" data-action="collocation-flip">↩ 翻回正面再想一次</button></div>';
-      }else{
-        html+='<div class="btn-row"><button type="button" class="btn primary" data-action="collocation-flip">翻面看答案</button></div>';
-      }
-      if(due.length>1) html+='<p class="dim small" style="margin-top:8px">後面還有 '+(due.length-1)+' 個到期，評完這張自動換下一張。</p>';
+        '<p class="flip-hint" style="text-align:center">點卡片翻回正面 ↩</p></div></div></div>';
+      html+=reviewGradeHtml("collocation","collocation-grade",cur.id,seenAnswer,flipped);
+      if(reviewState.queue.length>1) html+='<p class="dim small" style="margin-top:8px">本場後面還有 '+(reviewState.queue.length-1)+' 張（包含忘記後排回來的卡），評完這張自動換下一張。</p>';
+      else if(reviewState.forgetCounts[cur.id]) html+='<p class="dim small" style="margin-top:8px">這張是本場最後一張；再按忘記會馬上再出現一次，直到評為模糊／記得／熟練。</p>';
     }
   }
   html+='</section>';
@@ -3882,6 +3960,11 @@ function go(tab,topic){
   render(); window.scrollTo({top:0});
 }
 
+document.addEventListener("keydown",function(ev){
+  if(ev.key!=="Enter"&&ev.key!==" ") return;
+  var face=ev.target.closest?ev.target.closest(".flip-face.back"):null;
+  if(face){ ev.preventDefault(); face.click(); }
+});
 document.addEventListener("click",function(ev){
   var copyEl=ev.target.closest("[data-copy]");
   if(copyEl){ copyText(copyEl.getAttribute("data-copy")); return; }
@@ -3896,27 +3979,19 @@ document.addEventListener("click",function(ev){
       if(t){ t.status=el.getAttribute("data-status"); if(t.status==="done") t.progress=100; save(); render(); }
     }
     else if(action==="task-delete"){ S.tasks=S.tasks.filter(function(x){return x.id!==id;}); save(); showNotice("任務已刪除。"); }
-    else if(action==="word-flip"){ ui.showAnswer=!ui.showAnswer; render(); }
+    else if(action==="word-flip"){ toggleReviewFlip("word",id); }
     else if(action==="word-review-mode"){
       var wordReviewMode=el.getAttribute("data-mode");
       ui.wordReviewMode=(wordReviewMode==="zh-en"||wordReviewMode==="en-zh")?wordReviewMode:"mixed";
-      ui.showAnswer=false; render();
+      resetReviewFlip("word"); render();
     }
     else if(action==="word-grade"){
       var w=S.words.filter(function(x){return x.id===id;})[0];
-      if(w){
-        var grade=Number(el.getAttribute("data-grade"));
-        var s=ladderSchedule(grade,w.stage,w.repetitions,WORD_LADDER);
-        w.stage=s.stage; w.intervalDays=s.intervalDays; w.repetitions=s.repetitions;
-        w.dueDate=s.dueDate; w.lastGrade=grade; save();
-        ui.showAnswer=false; ui.reviewWordId=null;
-        if(ui.wordReviewDirs) delete ui.wordReviewDirs[w.id];
-        showNotice(w.word+" 已排到 "+s.dueDate+" 複習（第 "+s.stage+" 階，間隔 "+s.intervalDays+" 天）。");
-      }
+      if(w) gradeReviewCard("word",w,Number(el.getAttribute("data-grade")),w.word);
     }
     else if(action==="word-delete"){ S.words=S.words.filter(function(x){return x.id!==id;}); save(); showNotice("單字已刪除。"); }
     else if(action==="words-more"){ ui.showAllWords=true; render(); }
-    else if(action==="word-cat"){ ui.wordCategory=el.getAttribute("data-category")||"全部"; ui.showAllWords=false; ui.wordStudyGroup=null; ui.wordStudyId=null; ui.showAnswer=false; ui.reviewWordId=null; render(); }
+    else if(action==="word-cat"){ ui.wordCategory=el.getAttribute("data-category")||"全部"; ui.showAllWords=false; ui.wordStudyGroup=null; ui.wordStudyId=null; resetReviewFlip("word"); ui.reviewWordId=null; render(); }
     else if(action==="english-topic"){
       ui.englishTopic=el.getAttribute("data-topic")||"words"; ui.examRun=null; render(); window.scrollTo({top:0});
     }
@@ -3934,12 +4009,12 @@ document.addEventListener("click",function(ev){
     else if(action==="phrase-cat"){
       ui.phraseCategory=el.getAttribute("data-category")||"全部";
       ui.phraseStudyGroup=null; ui.phraseStudyId=null; ui.showAllPhrases=false;
-      ui.showPhraseAnswer=false; ui.reviewPhraseId=null; render();
+      resetReviewFlip("phrase"); ui.reviewPhraseId=null; render();
     }
     else if(action==="phrase-review-mode"){
       var phraseReviewMode=el.getAttribute("data-mode");
       ui.phraseReviewMode=(phraseReviewMode==="zh-en"||phraseReviewMode==="en-zh")?phraseReviewMode:"mixed";
-      ui.showPhraseAnswer=false; render();
+      resetReviewFlip("phrase"); render();
     }
     else if(action==="phrase-study-group"){
       ui.phraseCategory=el.getAttribute("data-category")||ui.phraseCategory;
@@ -3952,18 +4027,10 @@ document.addEventListener("click",function(ev){
       pIdx+=action==="phrase-study-next"?1:-1;
       if(pList[pIdx]){ ui.phraseStudyId=pList[pIdx].id; render(); }
     }
-    else if(action==="phrase-flip"){ ui.showPhraseAnswer=!ui.showPhraseAnswer; render(); }
+    else if(action==="phrase-flip"){ toggleReviewFlip("phrase",id); }
     else if(action==="phrase-grade"){
       var ph2=S.phrases.filter(function(x){return x.id===id;})[0];
-      if(ph2){
-        var pGrade=Number(el.getAttribute("data-grade"));
-        var ps=ladderSchedule(pGrade,ph2.stage,ph2.repetitions,WORD_LADDER);
-        ph2.stage=ps.stage; ph2.intervalDays=ps.intervalDays; ph2.repetitions=ps.repetitions;
-        ph2.dueDate=ps.dueDate; ph2.lastGrade=pGrade; save();
-        ui.showPhraseAnswer=false; ui.reviewPhraseId=null;
-        if(ui.phraseReviewDirs) delete ui.phraseReviewDirs[ph2.id];
-        showNotice(ph2.phrase+" 已排到 "+ps.dueDate+" 複習（第 "+ps.stage+" 階，間隔 "+ps.intervalDays+" 天）。");
-      }
+      if(ph2) gradeReviewCard("phrase",ph2,Number(el.getAttribute("data-grade")),ph2.phrase);
     }
     else if(action==="phrase-delete"){ S.phrases=S.phrases.filter(function(x){return x.id!==id;}); save(); showNotice("片語已刪除。"); }
     else if(action==="phrases-more"){ ui.showAllPhrases=true; render(); }
@@ -3974,12 +4041,12 @@ document.addEventListener("click",function(ev){
     else if(action==="collocation-cat"){
       ui.collocationCategory=el.getAttribute("data-category")||"全部";
       ui.collocationStudyGroup=null; ui.collocationStudyId=null; ui.showAllCollocations=false;
-      ui.showCollocationAnswer=false; ui.reviewCollocationId=null; render();
+      resetReviewFlip("collocation"); ui.reviewCollocationId=null; render();
     }
     else if(action==="collocation-review-mode"){
       var reviewMode=el.getAttribute("data-mode");
       ui.collocationReviewMode=(reviewMode==="zh-en"||reviewMode==="en-zh")?reviewMode:"mixed";
-      ui.showCollocationAnswer=false; render();
+      resetReviewFlip("collocation"); render();
     }
     else if(action==="collocation-study-group"){
       ui.collocationCategory=el.getAttribute("data-category")||ui.collocationCategory;
@@ -3992,18 +4059,10 @@ document.addEventListener("click",function(ev){
       cIdx+=action==="collocation-study-next"?1:-1;
       if(cList[cIdx]){ ui.collocationStudyId=cList[cIdx].id; render(); }
     }
-    else if(action==="collocation-flip"){ ui.showCollocationAnswer=!ui.showCollocationAnswer; render(); }
+    else if(action==="collocation-flip"){ toggleReviewFlip("collocation",id); }
     else if(action==="collocation-grade"){
       var co2=S.collocations.filter(function(x){return x.id===id;})[0];
-      if(co2){
-        var cGrade=Number(el.getAttribute("data-grade"));
-        var ps=ladderSchedule(cGrade,co2.stage,co2.repetitions,WORD_LADDER);
-        co2.stage=ps.stage; co2.intervalDays=ps.intervalDays; co2.repetitions=ps.repetitions;
-        co2.dueDate=ps.dueDate; co2.lastGrade=cGrade; save();
-        ui.showCollocationAnswer=false; ui.reviewCollocationId=null;
-        if(ui.collocationReviewDirs) delete ui.collocationReviewDirs[co2.id];
-        showNotice(co2.collocation+" 已排到 "+ps.dueDate+" 複習（第 "+ps.stage+" 階，間隔 "+ps.intervalDays+" 天）。");
-      }
+      if(co2) gradeReviewCard("collocation",co2,Number(el.getAttribute("data-grade")),co2.collocation);
     }
     else if(action==="collocation-delete"){ S.collocations=S.collocations.filter(function(x){return x.id!==id;}); save(); showNotice("搭配詞已刪除。"); }
     else if(action==="collocations-more"){ ui.showAllCollocations=true; render(); }
