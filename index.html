@@ -221,6 +221,12 @@ button.flip-face:hover{border-color:var(--accent)}
 .flip-hint{color:var(--dim);font-weight:600;margin-top:auto}
 .flip-face .kv{text-align:left}
 .flip-face .example{text-align:left;background:var(--surface)}
+/* 學單字翻字卡：背面內容較長，卡片內捲動，手機也讀得完 */
+.study-flip .flip-face{max-height:min(74vh,740px);overflow-y:auto;overscroll-behavior:contain;
+  -webkit-overflow-scrolling:touch;scrollbar-gutter:stable}
+.study-flip .flip-face.back{text-align:left}
+.study-flip .flip-face.back .flip-main{font-size:clamp(1.55rem,6vw,2.2rem)}
+.study-flip .flip-face.back .flip-hint{text-align:center;padding-top:14px}
 .grade-row .btn{flex:1 1 40%}
 @media(max-width:768px){
   .flip-face{min-height:360px;padding:20px 18px}
@@ -247,7 +253,8 @@ var ERROR_TYPES = ["概念不懂","方法選錯","計算粗心","看錯題目"];
 var CHINESE_DAILY_MAX = 3;
 var QUOTE_DAILY_MAX = 3;
 var SUPPLY_LOW = 9; /* 剩餘未看 ≤9 則就預警快用完了 */
-var WORD_CATEGORIES = ["學校","家教","自己背"];
+var SOURCE_CATEGORIES = ["學校","家教","自己背"]; /* 片語／搭配詞／文法共用 */
+var WORD_CATEGORIES = SOURCE_CATEGORIES.concat(["核心字彙"]); /* 核心字彙只屬於單字 */
 var WORD_GROUP_SIZE = 10;
 var WORD_PASS_RATE = 0.9; /* 新字關／累加關通過標準：第一次作答正確率 90% 以上 */
 /* 內建國文 100 則：[國學標題, 國學正文, 形音義字, 讀音, 字形與字義, 例句] */
@@ -389,7 +396,7 @@ function emptyState(){
     wordGroupUnlocked:null, wordGroupStage:null,
     phrases:[], phraseGroupUnlocked:null, phraseGroupStage:null,
     collocations:[], collocationGroupUnlocked:null, collocationGroupStage:null,
-    grammar:[], quoteProgress:[], quoteSkipped:[], chineseSkipped:[] };
+    grammar:[], quoteProgress:[], quoteSkipped:[], chineseSkipped:[], seedVersions:{} };
 }
 var S = loadState();
 function loadState(){
@@ -430,7 +437,7 @@ var ui = { tab:"today", notice:"", noticeErr:false, reviewWordId:null, showAnswe
   collocationReviewMode:"mixed", collocationReviewDirs:{},
   wordReviewMode:"mixed", wordReviewDirs:{},
   phraseReviewMode:"mixed", phraseReviewDirs:{},
-  wordStudyGroup:null, wordStudyId:null, phraseStudyGroup:null, phraseStudyId:null, grammarStudyId:null,
+  wordStudyGroup:null, wordStudyId:null, wordStudyFlippedId:null, phraseStudyGroup:null, phraseStudyId:null, grammarStudyId:null,
   collocationStudyGroup:null, collocationStudyId:null,
   wordFlipId:null, wordAnswerSeenId:null, wordReviewQueue:null,
   phraseFlipId:null, phraseAnswerSeenId:null, phraseReviewQueue:null,
@@ -546,7 +553,7 @@ function copyBtn(text,label,primary){
 }
 
 /* ---------- 衍生資料 ---------- */
-/* 單字分類（學校／家教／自己背）與十個一批、兩階段背法：
+/* 單字分類（學校／家教／自己背／核心字彙）與十個一批、兩階段背法：
    每個分類依匯入順序每 10 個一組，一次只開放目前一組新字。
    第一關「新字關」只考本組新字、不混舊字；第一次作答正確率達 90% 以上
    才算新字背完、開放第二關。未達標重考新字關（題目重排、答錯字優先）。
@@ -558,12 +565,17 @@ function copyBtn(text,label,primary){
    但不作為解鎖門檻。
    舊資料相容：沒有分類欄位歸「自己背」；已解鎖組別視為已通過兩關，
    目前學習中的組別從新字關開始（localStorage key 不變）。 */
-function normalizeWordCategory(raw){
+function normalizeSourceCategory(raw){
   var s=String(raw||"").trim();
   if(s.indexOf("學校")>=0) return "學校";
   if(s.indexOf("家教")>=0) return "家教";
   if(s.indexOf("自己")>=0) return "自己背";
   return "";
+}
+function normalizeWordCategory(raw){
+  var s=String(raw||"").trim();
+  if(s.indexOf("核心")>=0) return "核心字彙";
+  return normalizeSourceCategory(s);
 }
 function wordCategory(w){ return normalizeWordCategory(w&&w.category)||"自己背"; }
 function categoryWords(cat){ return S.words.filter(function(w){return wordCategory(w)===cat;}); }
@@ -687,6 +699,65 @@ function categoryStats(cat){
 }
 function dueWords(){ var t=todayStr(); return S.words.filter(function(w){return isWordUnlocked(w)&&w.dueDate<=t;}); }
 function dueMistakes(){ var t=todayStr(); return S.mistakes.filter(function(m){return !m.mastered&&m.dueDate<=t;}); }
+/* ---------- 核心字彙 Unit 13 內建種子 ----------
+   例句為配合書中義項另寫的原創句，不整段複製課本例句／說明。
+   seedVersions 記錄已套用版本：同一版本只種一次，使用者刪掉的字
+   不會在每次重新載入時復活；既有同分類同單字只補空欄位，
+   不重置 stage／repetitions／dueDate／groupIndex 等學習進度。 */
+var CORE_VOCAB_UNIT13_SEED_VERSION = 1;
+var CORE_VOCAB_UNIT13 = [
+{word:"magnificent",phonetic:"[mæɡˈnɪfəsənt]",pos:"adj. 形容詞",meaningZh:"極好的；出色的；壯觀的；宏偉的",prefix:"（無）",root:"magni（大）",suffix:"-ficent（形容詞字尾）",derivatives:"magnificence (n. 壯麗；宏偉); magnify (v. 放大；擴大); magnitude (n. 巨大；重要性)",synonyms:"splendid, grand",antonyms:"unimpressive",examples:[{en:"The sunrise over the harbor was **magnificent**.",zh:"海港上方的日出景色十分壯觀。"},{en:"Our class gave a **magnificent** performance at the school festival.",zh:"我們班在校慶上的表演非常出色。"}]},
+{word:"mystery",phonetic:"[ˈmɪstəri]",pos:"n. [C] 名詞",meaningZh:"神秘；謎",prefix:"（無）",root:"（無）",suffix:"-y（名詞字尾）",derivatives:"mysterious (adj. 神秘的); mysteriously (adv. 神秘地)",synonyms:"puzzle, secret",antonyms:"（無）",examples:[{en:"No one could explain the **mystery** of the missing key.",zh:"沒有人能解釋鑰匙失蹤之謎。"},{en:"Scientists still study the **mysteries** of the deep ocean.",zh:"科學家仍在研究深海的奧祕。"}]},
+{word:"unusual",phonetic:"[ʌnˈjuʒuəl]",pos:"adj. 形容詞",meaningZh:"非比尋常的；不尋常的",prefix:"un-（否定）",root:"usual（尋常的）",suffix:"（無）",derivatives:"unusually (adv. 不尋常地); usual (adj. 尋常的)",synonyms:"extraordinary, uncommon",antonyms:"usual, ordinary",examples:[{en:"We heard an **unusual** sound from the old house.",zh:"我們從那棟老房子聽到不尋常的聲音。"},{en:"It is **unusual** for Ken to arrive late.",zh:"Ken 遲到是很不尋常的事。"}]},
+{word:"existence",phonetic:"[ɪɡˈzɪstəns]",pos:"n. [U] 名詞",meaningZh:"存在；生活方式（live/lead a ... existence）",prefix:"（無）",root:"exist（存在）",suffix:"-ence（名詞字尾）",derivatives:"exist (v. 生存；存在); existent (adj. 現存的；現有的); coexistence (n. 共存)",synonyms:"being, presence",antonyms:"absence",examples:[{en:"Researchers are looking for evidence of the **existence** of water on the planet.",zh:"研究人員正在尋找這顆行星上有水存在的證據。"},{en:"The new club came into **existence** last year.",zh:"這個新社團是去年成立的。"},{en:"She leads a quiet **existence** in a small town.",zh:"她在小鎮過著寧靜的生活。"}]},
+{word:"curled",phonetic:"[kɝld]",pos:"adj. 形容詞",meaningZh:"捲曲的",prefix:"（無）",root:"curl（捲曲）",suffix:"-ed（形容詞字尾）",derivatives:"curl (v. 捲曲；纏繞); curl up (phr. 縮成一團；窩在一起)",synonyms:"curly, twisted",antonyms:"straight",examples:[{en:"The ribbon was **curled** at both ends.",zh:"緞帶的兩端都捲曲了。"},{en:"The cat **curled** up beside the warm window.",zh:"貓蜷縮在溫暖的窗邊。"}]},
+{word:"tiny",phonetic:"[ˈtaɪni]",pos:"adj. 形容詞",meaningZh:"微小的；迷你的（程度比 small 更小）",prefix:"（無）",root:"（無）",suffix:"-y（形容詞字尾）",derivatives:"（無）",synonyms:"very small, miniature",antonyms:"huge, enormous",examples:[{en:"A **tiny** key opened the wooden box.",zh:"一把小小的鑰匙打開了木盒。"},{en:"Only a **tiny** amount of sugar is left.",zh:"只剩一點點糖了。"}]},
+{word:"regularly",phonetic:"[ˈrɛɡjələli]",pos:"adv. 副詞",meaningZh:"經常；定期地；有規律地",prefix:"（無）",root:"regular（規律的）",suffix:"-ly（副詞字尾）",derivatives:"regular (adj. 規律的；定期的)",synonyms:"often, routinely",antonyms:"rarely, irregularly",examples:[{en:"I exercise **regularly** to stay healthy.",zh:"我定期運動以保持健康。"},{en:"Buses arrive **regularly** every fifteen minutes.",zh:"公車每十五分鐘規律地到站。"}]},
+{word:"direction",phonetic:"[dəˈrɛkʃən]",pos:"n. [C] 名詞",meaningZh:"方向；方向指示（作此義時常用複數 directions）",prefix:"（無）",root:"direct（指引）",suffix:"-ion（名詞字尾）",derivatives:"direct (v. 指引方向); directly (adv. 直接地)",synonyms:"way",antonyms:"（無）",examples:[{en:"Please follow the **directions** to the station.",zh:"請依照前往車站的方向指示走。"},{en:"The wind suddenly changed **direction**.",zh:"風向突然改變了。"}]},
+{word:"balloon",phonetic:"[bəˈlun]",pos:"n. [C] 名詞",meaningZh:"氣球",prefix:"（無）",root:"（無）",suffix:"（無）",derivatives:"（無）",synonyms:"（無）",antonyms:"（無）",examples:[{en:"A blue **balloon** floated above the park.",zh:"一顆藍色氣球飄在公園上方。"},{en:"Can you blow up this **balloon** for the party?",zh:"你可以幫忙把這顆氣球吹起來，準備派對用嗎？"}]},
+{word:"weave",phonetic:"[wiv]",pos:"vt./vi. 動詞",meaningZh:"使交織；編織；織布（weave-wove-woven）；穿梭前進；把想法等融入",prefix:"（無）",root:"（無）",suffix:"（無）",derivatives:"woven (adj. 編織的); weaving (n. 編織)",synonyms:"intertwine",antonyms:"unravel",examples:[{en:"The artist **wove** colorful wool into a blanket.",zh:"藝術家把彩色羊毛織成一條毯子。"},{en:"The cyclist **wove** through the busy traffic.",zh:"騎自行車的人在繁忙的車流中穿梭前進。"},{en:"Family memories are **woven** into her novel.",zh:"家庭回憶被融入她的小說中。"}]},
+{word:"devote",phonetic:"[dɪˈvot]",pos:"vt. 動詞",meaningZh:"將……專用於；付出（時間、努力等）；奉獻（devote ... to V-ing/N.）",prefix:"（無）",root:"（無）",suffix:"（無）",derivatives:"devoted (adj. 熱衷的；奉獻付出的); devotion (n. 奉獻；貢獻); dedicate (v. 獻身；奉獻)",synonyms:"dedicate, commit",antonyms:"neglect",examples:[{en:"Mia **devotes** her weekends to volunteering at the library.",zh:"Mia 把週末投入圖書館的志工服務。"},{en:"He is **devoted** to learning how to draw.",zh:"他熱衷於學習畫畫。"}]},
+{word:"communication",phonetic:"[kəˌmjunəˈkeʃən]",pos:"n. [U] 名詞",meaningZh:"溝通；交流",prefix:"（無）",root:"communicat（傳達；交流）",suffix:"-ion（名詞字尾）",derivatives:"communicate (v. 溝通；交流); miscommunication (n. 溝通不良)",synonyms:"exchange, contact",antonyms:"（無）",examples:[{en:"Clear **communication** helps a team work well.",zh:"清楚的溝通能幫助團隊順利合作。"},{en:"Good **communication** between parents and children builds trust.",zh:"親子之間良好的溝通能建立信任。"}]},
+{word:"couple",phonetic:"[ˈkʌpəl]",pos:"n. [C] 名詞",meaningZh:"情侶；夫妻；一對；一雙（集合名詞）；a couple of + N. 兩、三個；幾個",prefix:"（無）",root:"（無）",suffix:"（無）",derivatives:"（無）",synonyms:"pair",antonyms:"（無）",examples:[{en:"The **couple** walked along the river together.",zh:"這對情侶一起沿著河邊散步。"},{en:"Wait a **couple** of minutes, please.",zh:"請等幾分鐘。"}]},
+{word:"daily",phonetic:"[ˈdeli]",pos:"adj. 形容詞／adv. 副詞",meaningZh:"adj. 每天的；按天計算的；adv. 每日地；daily life 日常生活",prefix:"（無）",root:"day（日子）",suffix:"-ly（形容詞／副詞字尾）",derivatives:"daily life (n. 日常生活)",synonyms:"everyday",antonyms:"occasional",examples:[{en:"Reading is part of my **daily** routine.",zh:"閱讀是我日常作息的一部分。"},{en:"You should take this medicine **daily**.",zh:"你應該每天服用這種藥。"}]},
+{word:"role",phonetic:"[rol]",pos:"n. [C] 名詞",meaningZh:"職責；角色；role model 榜樣；play a(n) + adj. + role in N. 扮演……角色；發揮……作用",prefix:"（無）",root:"（無）",suffix:"（無）",derivatives:"role model (n. 榜樣)",synonyms:"part, function",antonyms:"（無）",examples:[{en:"She played the main **role** in the school play.",zh:"她在學校戲劇中扮演主角。"},{en:"Sleep plays an important **role** in learning.",zh:"睡眠在學習中扮演重要角色。"}]},
+{word:"ordinary",phonetic:"[ˈɔrdəˌnɛri]",pos:"adj. 形容詞",meaningZh:"平凡的；普通的；一般的；out of the ordinary 超乎尋常；不同凡響",prefix:"（無）",root:"（無）",suffix:"-ary（形容詞字尾）",derivatives:"extraordinary (adj. 不平凡的；非凡的)",synonyms:"usual, normal",antonyms:"extraordinary, unusual",examples:[{en:"It was an **ordinary** weekday at school.",zh:"那是學校裡平凡的一個平日。"},{en:"We saw nothing out of the **ordinary** during the trip.",zh:"旅途中我們沒有看到任何不尋常的事。"}]},
+{word:"birth",phonetic:"[bɝθ]",pos:"n. [C, U] 名詞",meaningZh:"出生；誕生",prefix:"（無）",root:"（無）",suffix:"（無）",derivatives:"birthday (n. 生日); rebirth (n. 重生); birth control (n. 生育控制；節育)",synonyms:"beginning",antonyms:"death",examples:[{en:"The family celebrated the **birth** of their daughter.",zh:"這家人慶祝女兒的誕生。"},{en:"The **birth** of the internet changed how people share ideas.",zh:"網際網路的誕生改變了人們分享想法的方式。"}]},
+{word:"accept",phonetic:"[əkˈsɛpt]",pos:"vt. 動詞",meaningZh:"接受；認可",prefix:"（無）",root:"（無）",suffix:"（無）",derivatives:"acceptable (adj. 可接受的); acceptance (n. 接受)",synonyms:"receive, approve",antonyms:"reject",examples:[{en:"Thank you for the invitation; I happily **accept** it.",zh:"謝謝你的邀請，我很樂意接受。"},{en:"A good leader can **accept** useful advice.",zh:"好的領導者能接受有用的建議。"}]},
+{word:"shoot",phonetic:"[ʃut]",pos:"vi./vt. 動詞",meaningZh:"噴射；射出；射擊；投籃；攝影；拍攝（shoot-shot-shot）；shoot out 發射；噴出；shoot up 大幅上漲；shoot down 否定；shoot for + N. 努力達到……",prefix:"（無）",root:"（無）",suffix:"（無）",derivatives:"shooting (n. 槍擊事件；發射；射擊); shooting star (n. 流星)",synonyms:"fire, film",antonyms:"（無）",examples:[{en:"The player **shot** the ball from far away.",zh:"球員從遠處投籃。"},{en:"Vegetable prices **shot** up after the storm.",zh:"暴風雨後，蔬菜價格大幅上漲。"},{en:"Our team is **shooting** for first place this year.",zh:"我們隊今年努力爭取第一名。"}]},
+{word:"force",phonetic:"[fɔrs]",pos:"n. 名詞／vt. 動詞",meaningZh:"n. [U] 力量；n. [C] 軍事力量；軍隊；vt. 迫使",prefix:"（無）",root:"（無）",suffix:"（無）",derivatives:"forceful (adj. 強而有力的); enforce (v. 強制執行；實施); reinforce (v. 加強；使更結實); workforce (n. 勞動力；勞動人口); sales force (n. 銷售團隊)",synonyms:"power, strength",antonyms:"weakness",examples:[{en:"The **force** of the wind pushed the door shut.",zh:"風的力量把門推上了。"},{en:"The soldiers were ready when the enemy **forces** arrived.",zh:"敵軍抵達時，士兵們已經準備好了。"},{en:"Heavy rain **forced** us to stay indoors.",zh:"大雨迫使我們待在室內。"}]},
+{word:"afterwards",phonetic:"[ˈæftɚwɚdz]",pos:"adv. 副詞",meaningZh:"之後；後來（= afterward）",prefix:"after-（在……之後）",root:"ward（朝向）",suffix:"（無）",derivatives:"afterward (adv. 之後；後來)",synonyms:"later, then",antonyms:"beforehand",examples:[{en:"We finished dinner and went for a walk **afterwards**.",zh:"我們吃完晚餐，之後去散步。"},{en:"Please call me **afterwards** if you need help.",zh:"如果你之後需要幫忙，請打電話給我。"}]},
+{word:"return",phonetic:"[rɪˈtɝn]",pos:"vi./vt. 動詞／n. 名詞",meaningZh:"vi. 回來；回到；vt. 退貨；歸還；n. [S] 回歸；返家；in return 作為對……的回報；作為交換……的條件",prefix:"re-（回來；再次）",root:"turn（轉）",suffix:"（無）",derivatives:"returning (adj. 返回的)",synonyms:"come back, give back",antonyms:"leave",examples:[{en:"She will **return** home before dinner.",zh:"她會在晚餐前回到家。"},{en:"Please **return** the book to the library tomorrow.",zh:"請明天把書還給圖書館。"},{en:"You helped me move, so I will cook for you in **return**.",zh:"你幫我搬家，所以我會做飯回報你。"}]},
+{word:"difficulty",phonetic:"[ˈdɪfəˌkʌlti]",pos:"n. [C] 名詞",meaningZh:"困難；難題",prefix:"（無）",root:"difficult（困難的）",suffix:"-y（名詞字尾）",derivatives:"difficult (adj. 困難的); hardship (n. 困難)",synonyms:"hardship, problem",antonyms:"ease",examples:[{en:"He had **difficulty** understanding the long article.",zh:"他理解這篇長篇文章時遇到了困難。"},{en:"We faced several **difficulties** during the trip.",zh:"旅途中我們遇到了幾個難題。"}]},
+{word:"adult",phonetic:"[əˈdʌlt]",pos:"n. [C] 名詞",meaningZh:"成年人",prefix:"（無）",root:"（無）",suffix:"（無）",derivatives:"adulthood (n. 成年時期)",synonyms:"grown-up",antonyms:"child",examples:[{en:"Tickets cost less for children than for **adults**.",zh:"兒童票比成人票便宜。"},{en:"An **adult** should be responsible for his or her choices.",zh:"成年人應該為自己的選擇負責。"}]}
+];
+function ensureCoreVocabUnit13Seed(){
+  if(!S.seedVersions||typeof S.seedVersions!=="object") S.seedVersions={};
+  if(Number(S.seedVersions.coreVocabUnit13)>=CORE_VOCAB_UNIT13_SEED_VERSION) return false;
+  var changed=true;
+  CORE_VOCAB_UNIT13.forEach(function(seed,i){
+    var prev=S.words.filter(function(w){
+      return String(w.word||"").toLowerCase()===seed.word.toLowerCase()&&wordCategory(w)==="核心字彙";
+    })[0];
+    if(prev){
+      ["meaningZh","pos","phonetic","prefix","root","suffix","derivatives","synonyms","antonyms"]
+        .forEach(function(k){ if(!String(prev[k]||"").trim()) prev[k]=seed[k]; });
+      if(!(prev.examples||[]).length)
+        prev.examples=seed.examples.map(function(ex){return {en:ex.en,zh:ex.zh};});
+      return;
+    }
+    S.words.push({id:uid(),word:seed.word,category:"核心字彙",
+      groupIndex:Math.floor(i/WORD_GROUP_SIZE),
+      meaningZh:seed.meaningZh,pos:seed.pos,phonetic:seed.phonetic,
+      prefix:seed.prefix,root:seed.root,suffix:seed.suffix,
+      derivatives:seed.derivatives,synonyms:seed.synonyms,antonyms:seed.antonyms,
+      examples:seed.examples.map(function(ex){return {en:ex.en,zh:ex.zh};}),
+      stage:0,intervalDays:0,repetitions:0,dueDate:todayStr(),lastGrade:null});
+  });
+  S.seedVersions.coreVocabUnit13=CORE_VOCAB_UNIT13_SEED_VERSION;
+  return changed;
+}
+
 /* ---------- 每日內容（國文／英文金句共用規則） ----------
    每天自動開 1 則、最多新開 3 則；舊則回顧不計上限。
    「我之前就看過了」：這則當作沒有顯示——永久略過、不再出現，
@@ -746,9 +817,9 @@ function supplyAlertHtml(label,remaining,unit){
       '<p class="small">記得請家長請茄皮補充新的'+esc(label)+'內容，免得之後沒得看。</p></div>';
   return "";
 }
-function deckSupplyNotes(kindLabel,statsFn,packLabel){
+function deckSupplyNotes(kindLabel,statsFn,packLabel,categories){
   var empty=[],done=[];
-  WORD_CATEGORIES.forEach(function(cat){
+  (categories||SOURCE_CATEGORIES).forEach(function(cat){
     var st=statsFn(cat);
     if(!st.total) empty.push(cat);
     else if(st.current&&st.current.allDone) done.push(cat);
@@ -765,12 +836,12 @@ function supplySummaryHtml(){
   else if(qr<=SUPPLY_LOW) notes.push("每日金句快用完了，剩 "+qr+" 句，記得請家長請茄皮補充");
   if(cr<=0) notes.push("國文每日資料用完了（剩 0 則），請家長請茄皮再補充新的國文內容");
   else if(cr<=SUPPLY_LOW) notes.push("國文每日快用完了，剩 "+cr+" 則，記得請家長請茄皮補充");
-  notes=notes.concat(deckSupplyNotes("單字",categoryStats,"單字包"));
+  notes=notes.concat(deckSupplyNotes("單字",categoryStats,"單字包",WORD_CATEGORIES));
   notes=notes.concat(deckSupplyNotes("搭配詞",collocationCategoryStats,"搭配詞包"));
   notes=notes.concat(deckSupplyNotes("片語",phraseCategoryStats,"片語包"));
-  var gEmpty=WORD_CATEGORIES.filter(function(c){return !categoryGrammar(c).length;});
+  var gEmpty=SOURCE_CATEGORIES.filter(function(c){return !categoryGrammar(c).length;});
   if(gEmpty.length) notes.push("文法（"+gEmpty.join("、")+"）尚無資料，請家長匯入【文法包】");
-  var gDone=WORD_CATEGORIES.filter(function(c){
+  var gDone=SOURCE_CATEGORIES.filter(function(c){
     var cards=categoryGrammar(c);
     return cards.length&&cards.every(function(g){return (g.repetitions||0)>0&&g.lastGrade>=2;});
   });
@@ -793,7 +864,7 @@ function ladderHtml(stage,ladder){
    分學校／家教／自己背、10 個一組、先新片語關（≥90%）後新＋全部舊
    累加關（≥90% 解鎖下一組）、同一套間隔重複階梯。
    資料模型與單字分開（S.phrases），舊單字紀錄不受影響。 */
-function phraseCategory(ph){ return normalizeWordCategory(ph&&ph.category)||"自己背"; }
+function phraseCategory(ph){ return normalizeSourceCategory(ph&&ph.category)||"自己背"; }
 function categoryPhrases(cat){ return S.phrases.filter(function(ph){return phraseCategory(ph)===cat;}); }
 function phraseGroupMap(cat){
   return categoryPhrases(cat).map(function(ph,i){
@@ -821,7 +892,7 @@ function ensurePhraseGroupState(){
   var changed=false;
   if(!S.phraseGroupUnlocked||typeof S.phraseGroupUnlocked!=="object"){ S.phraseGroupUnlocked={}; changed=true; }
   if(!S.phraseGroupStage||typeof S.phraseGroupStage!=="object"){ S.phraseGroupStage={}; changed=true; }
-  WORD_CATEGORIES.forEach(function(cat){
+  SOURCE_CATEGORIES.forEach(function(cat){
     if(!(Number(S.phraseGroupUnlocked[cat])>0)){ S.phraseGroupUnlocked[cat]=inferredPhraseUnlocked(cat); changed=true; }
   });
   return changed;
@@ -910,7 +981,7 @@ function duePhrases(){ var t=todayStr(); return S.phrases.filter(function(ph){re
    分學校／家教／自己背、10 個一組、先新搭配詞關（≥90%）後新＋全部舊
    累加關（≥90% 解鎖下一組）、同一套間隔重複階梯。
    資料模型與單字、片語分開（S.collocations），既有紀錄不受影響。 */
-function collocationCategory(co){ return normalizeWordCategory(co&&co.category)||"自己背"; }
+function collocationCategory(co){ return normalizeSourceCategory(co&&co.category)||"自己背"; }
 function categoryCollocations(cat){ return S.collocations.filter(function(co){return collocationCategory(co)===cat;}); }
 function collocationGroupMap(cat){
   return categoryCollocations(cat).map(function(co,i){
@@ -938,7 +1009,7 @@ function ensureCollocationGroupState(){
   var changed=false;
   if(!S.collocationGroupUnlocked||typeof S.collocationGroupUnlocked!=="object"){ S.collocationGroupUnlocked={}; changed=true; }
   if(!S.collocationGroupStage||typeof S.collocationGroupStage!=="object"){ S.collocationGroupStage={}; changed=true; }
-  WORD_CATEGORIES.forEach(function(cat){
+  SOURCE_CATEGORIES.forEach(function(cat){
     if(!(Number(S.collocationGroupUnlocked[cat])>0)){ S.collocationGroupUnlocked[cat]=inferredCollocationUnlocked(cat); changed=true; }
   });
   return changed;
@@ -1019,14 +1090,14 @@ function collocationCategoryStats(cat){
 function dueCollocations(){ var t=todayStr(); return S.collocations.filter(function(co){return isCollocationUnlocked(co)&&co.dueDate<=t;}); }
 
 /* ---------- 英文文法（獨立主題） ---------- */
-function grammarCategory(g){ return normalizeWordCategory(g&&g.category)||"自己背"; }
+function grammarCategory(g){ return normalizeSourceCategory(g&&g.category)||"自己背"; }
 function categoryGrammar(cat){ return S.grammar.filter(function(g){return grammarCategory(g)===cat;}); }
 function dueGrammar(){ var t=todayStr(); return S.grammar.filter(function(g){return (g.repetitions||0)>0&&g.dueDate&&g.dueDate<=t;}); }
 
 /* ---------- 家長匯入：格式範例 ---------- */
 var PACK_EXAMPLES = {
-english:"【英文包】\n[\n  {\"type\": \"word\", \"category\": \"家教\", \"word\": \"karma\", \"phonetic\": \"[ˈkɑrmə]\", \"pos\": \"n. 名詞\", \"meaningZh\": \"因果報應；業\", \"prefix\": \"（無）\", \"root\": \"karma（梵語：行為）\", \"suffix\": \"（無）\", \"derivatives\": \"karmic (adj. 因果的)\", \"synonyms\": \"fate, destiny\", \"antonyms\": \"（無）\", \"examples\": [{\"en\": \"He believes in **karma**, so he tries to be kind.\", \"zh\": \"他相信因果報應，所以努力待人友善。\"}, {\"en\": \"Good **karma** comes from good deeds.\", \"zh\": \"善行帶來善報。\"}]},\n  {\"type\": \"phrase\", \"category\": \"家教\", \"phrase\": \"take advantage of\", \"meaningZh\": \"利用；善用\", \"usage\": \"搭配：take advantage of + 名詞／V-ing\", \"examples\": [{\"en\": \"You should **take advantage of** this opportunity.\", \"zh\": \"你應該善用這個機會。\"}]},\n  {\"type\": \"collocation\", \"category\": \"家教\", \"collocation\": \"similar policy\", \"meaningZh\": \"類似的政策\", \"note\": \"similar（類似的）＋policy（政策）：形容詞＋名詞的臨時搭配，重點是記住這兩個字常這樣配。\", \"examples\": [{\"en\": \"The two schools adopted a **similar policy** on homework.\", \"zh\": \"這兩所學校採用了類似的作業政策。\"}]},\n  {\"type\": \"grammar\", \"category\": \"學校\", \"name\": \"It is ... that ... 分裂句\", \"pattern\": \"It is/was + 強調部分 + that + 其餘句子\", \"explanation\": \"把想強調的部分放到 It is 與 that 之間；強調人時 that 可換 who。\", \"trap\": \"強調時間／地點仍用 that，不要寫 when/where。\", \"examples\": [{\"en\": \"It was **Tom** that broke the window.\", \"zh\": \"打破窗戶的是湯姆。\"}], \"questions\": [{\"sentence\": \"____ in 2020 that he graduated.\", \"options\": [\"It was\", \"That was\", \"He was\", \"There was\"], \"answer\": \"It was\", \"translation\": \"他是在 2020 年畢業的。\", \"explanation\": \"強調時間用 It was ... that ...。\"}]}\n]\n（一個框貼上就好，不用分三次。步驟：① 茄皮給這段文字 ② 家長複製傳給孩子 ③ 孩子整段貼進匯入框按「匯入」。每筆用 type 分主題：word 單字／collocation 搭配詞／phrase 片語／grammar 文法；用 category 分來源：學校／家教／自己背，工具自動分流。單字欄位：word、phonetic（KK 音標）、pos 詞性、meaningZh 中文意思、prefix 字首、root 字根、suffix 字尾、derivatives 衍生詞、synonyms 同義詞、antonyms 相反詞、examples 例句（en 用 ** ** 包住要考的型態、zh 翻譯）。搭配詞欄位：collocation、meaningZh、note 搭配說明（為什麼這樣配／組成字意思）、examples。片語欄位：phrase、meaningZh、usage 搭配用法、examples。分工：形容詞＋名詞、動詞＋名詞、名詞＋名詞等臨時搭配歸搭配詞；固定成概念的複合名詞（human rights、prime minister）歸單字；動詞／介系詞片語歸片語。文法欄位：name 文法點、pattern 句型、explanation 中文說明、trap 常見陷阱、examples、questions 小考題。重複匯入同一包不會重複建卡，也不會洗掉學習進度。）",
-words:"【單字包】\n單字: connection\n分類: 學校\n音標: [kəˈnɛkʃən]\n詞性: n. 名詞\n意思: 連結；關係；人脈\n字首: con-（一起）\n字根: nect（綁）\n字尾: -ion（名詞字尾）\n衍生詞: connect (v. 連結); connected (adj. 有關聯的)\n同義詞: link, bond\n相反詞: separation\n例句1: He has many **connections** in the music industry. | 他在音樂圈有很多人脈。\n例句2: The **connection** between diet and health is clear. | 飲食與健康之間的關聯很明顯。\n例句3: Please check your internet **connection**. | 請檢查你的網路連線。\n---\n單字: 下一個字\n分類: 家教\n…（同樣格式；分類填學校／家教／自己背其中一個，沒寫預設自己背。同分類依匯入順序每 10 個一組，一次開放一組；先只考新字（新字關達 90%），再新字＋全部舊字一起考（累加關達 90%）才解鎖下一組；例句中用 ** ** 包住要考的型態）",
+english:"【英文包】\n[\n  {\"type\": \"word\", \"category\": \"家教\", \"word\": \"karma\", \"phonetic\": \"[ˈkɑrmə]\", \"pos\": \"n. 名詞\", \"meaningZh\": \"因果報應；業\", \"prefix\": \"（無）\", \"root\": \"karma（梵語：行為）\", \"suffix\": \"（無）\", \"derivatives\": \"karmic (adj. 因果的)\", \"synonyms\": \"fate, destiny\", \"antonyms\": \"（無）\", \"examples\": [{\"en\": \"He believes in **karma**, so he tries to be kind.\", \"zh\": \"他相信因果報應，所以努力待人友善。\"}, {\"en\": \"Good **karma** comes from good deeds.\", \"zh\": \"善行帶來善報。\"}]},\n  {\"type\": \"phrase\", \"category\": \"家教\", \"phrase\": \"take advantage of\", \"meaningZh\": \"利用；善用\", \"usage\": \"搭配：take advantage of + 名詞／V-ing\", \"examples\": [{\"en\": \"You should **take advantage of** this opportunity.\", \"zh\": \"你應該善用這個機會。\"}]},\n  {\"type\": \"collocation\", \"category\": \"家教\", \"collocation\": \"similar policy\", \"meaningZh\": \"類似的政策\", \"note\": \"similar（類似的）＋policy（政策）：形容詞＋名詞的臨時搭配，重點是記住這兩個字常這樣配。\", \"examples\": [{\"en\": \"The two schools adopted a **similar policy** on homework.\", \"zh\": \"這兩所學校採用了類似的作業政策。\"}]},\n  {\"type\": \"grammar\", \"category\": \"學校\", \"name\": \"It is ... that ... 分裂句\", \"pattern\": \"It is/was + 強調部分 + that + 其餘句子\", \"explanation\": \"把想強調的部分放到 It is 與 that 之間；強調人時 that 可換 who。\", \"trap\": \"強調時間／地點仍用 that，不要寫 when/where。\", \"examples\": [{\"en\": \"It was **Tom** that broke the window.\", \"zh\": \"打破窗戶的是湯姆。\"}], \"questions\": [{\"sentence\": \"____ in 2020 that he graduated.\", \"options\": [\"It was\", \"That was\", \"He was\", \"There was\"], \"answer\": \"It was\", \"translation\": \"他是在 2020 年畢業的。\", \"explanation\": \"強調時間用 It was ... that ...。\"}]}\n]\n（一個框貼上就好，不用分三次。步驟：① 茄皮給這段文字 ② 家長複製傳給孩子 ③ 孩子整段貼進匯入框按「匯入」。每筆用 type 分主題：word 單字／collocation 搭配詞／phrase 片語／grammar 文法；用 category 分分類：單字可填學校／家教／自己背／核心字彙，搭配詞／片語／文法填學校／家教／自己背，工具自動分流。單字欄位：word、phonetic（KK 音標）、pos 詞性、meaningZh 中文意思、prefix 字首、root 字根、suffix 字尾、derivatives 衍生詞、synonyms 同義詞、antonyms 相反詞、examples 例句（en 用 ** ** 包住要考的型態、zh 翻譯）。搭配詞欄位：collocation、meaningZh、note 搭配說明（為什麼這樣配／組成字意思）、examples。片語欄位：phrase、meaningZh、usage 搭配用法、examples。分工：形容詞＋名詞、動詞＋名詞、名詞＋名詞等臨時搭配歸搭配詞；固定成概念的複合名詞（human rights、prime minister）歸單字；動詞／介系詞片語歸片語。文法欄位：name 文法點、pattern 句型、explanation 中文說明、trap 常見陷阱、examples、questions 小考題。重複匯入同一包不會重複建卡，也不會洗掉學習進度。）",
+words:"【單字包】\n單字: connection\n分類: 學校\n音標: [kəˈnɛkʃən]\n詞性: n. 名詞\n意思: 連結；關係；人脈\n字首: con-（一起）\n字根: nect（綁）\n字尾: -ion（名詞字尾）\n衍生詞: connect (v. 連結); connected (adj. 有關聯的)\n同義詞: link, bond\n相反詞: separation\n例句1: He has many **connections** in the music industry. | 他在音樂圈有很多人脈。\n例句2: The **connection** between diet and health is clear. | 飲食與健康之間的關聯很明顯。\n例句3: Please check your internet **connection**. | 請檢查你的網路連線。\n---\n單字: 下一個字\n分類: 家教\n…（同樣格式；分類填學校／家教／自己背／核心字彙其中一個，沒寫預設自己背。同分類依匯入順序每 10 個一組，一次開放一組；先只考新字（新字關達 90%），再新字＋全部舊字一起考（累加關達 90%）才解鎖下一組；例句中用 ** ** 包住要考的型態）",
 exam:"【考題包】\n標題: 第二輪・新句子考試\n題型: 填空\n單字: connection\n句子: She made useful ____ at the conference.\n答案: connections\n提示: c_ns\n翻譯: 她在研討會上建立了有用的人脈。\n解析: useful 後面要用複數名詞 connections。\n---\n題型: 選擇\n單字: connection\n句子: There is no ____ between the two events.\n選項: connect | connection | connected | connecting\n答案: connection\n翻譯: 這兩件事之間沒有關聯。\n解析: no 後面接名詞。",
 related:"【相關詞考題包】\n標題: 相關詞考試・connection 家族\n題型: 填空\n單字: connection\n句子: The two towns are ____ by a bridge.\n答案: connected\n提示: c_ed\n翻譯: 這兩個城鎮由一座橋相連。\n解析: are 後面用過去分詞 connected（衍生詞）。\n---\n題型: 選擇\n單字: connection\n句子: A strong ____ between parents and children matters.\n選項: bond | separation | connect | connecting\n答案: bond\n翻譯: 父母與孩子之間緊密的連結很重要。\n解析: bond 是 connection 的同義詞；separation 是相反詞。\n（考同義詞、相反詞、衍生詞，例句任意新寫；與主單字排程分開）",
 mathbank:"【數學題庫包】\n觀念: 二次函數・配方法求最小值\n原題: 求 f(x)=x²-6x+5 的最小值。\n錯誤原因: 概念不懂\n錯在哪: 直接把常數項 5 當最小值，沒先配方找頂點。\n正確解法: 配方：x²-6x+5=(x-3)²-4；平方項 ≥ 0，所以 x=3 時最小值 -4。\n---\n變式1: 換數字同題型\n題型: 填充\n難度: 基礎\n題目: 求 f(x)=x²+4x+7 的最小值。\n答案: 3\n解析: (x+2)²+3，x=-2 時最小值 3。\n---\n變式2: 換數字同題型\n題型: 填充\n難度: 基礎\n題目: 求 f(x)=2x²-8x+3 的最小值。\n答案: -5\n解析: 2(x-2)²-5，x=2 時最小值 -5。\n---\n變式3: 換情境應用\n題型: 計算\n難度: 進階\n題目: 一顆球的高度 h(t)=-5t²+20t+1（公尺），最高可以到幾公尺？\n答案: 21 公尺\n解析: -5(t-2)²+21，t=2 時最高 21 公尺。\n---\n變式4: 換題型\n題型: 選擇\n難度: 進階\n題目: f(x)=x²-2x+k 的最小值是 4，則 k=？\n選項: 3 | 4 | 5 | 6\n答案: 5\n解析: (x-1)²+k-1，最小值 k-1=4，所以 k=5。\n---\n變式5: 換題型\n題型: 反求條件\n難度: 進階\n題目: f(x)=x²+bx+9 的最小值在 x=2 時取得，求 b。\n答案: -4\n解析: 頂點 x=-b/2=2，所以 b=-4。\n---\n變式6: 進階陷阱\n題型: 計算\n難度: 挑戰\n題目: 求 f(x)=x²-6x+5 在 0≤x≤2 範圍內的最小值。\n答案: -3\n解析: 頂點 x=3 不在範圍內（陷阱！），函數在 [0,2] 遞減，x=2 時最小值 -3。\n（每組一題原錯題：錯誤原因從「概念不懂／方法選錯／計算粗心／看錯題目」選一個；變式 5–6 題＝換數字 2、換情境 1、換題型 1–2、進階陷阱 1，陷阱題放他這次踩的坑）",
@@ -1361,12 +1432,12 @@ function importPack(text){
 
   if(kind==="english"){
     /* 英文包：一個框貼上，依每筆 type（word/collocation/phrase/grammar）與
-       category（學校／家教／自己背）自動分流。去重鍵＝主題＋來源＋
+       category 自動分流（單字可為核心字彙，其他主題為學校／家教／自己背）。去重鍵＝主題＋來源＋
        單字/搭配詞/片語/文法點；重複匯入只更新卡片欄位，不重複建卡、
        不洗掉既有學習進度（階梯、次數、到期日、組別都保留）。 */
     ensureWordGroupState(); ensurePhraseGroupState(); ensureCollocationGroupState();
     var eItems=extractJsonItems(text,["items","english","cards","data"]);
-    if(!eItems) throw new Error("英文包請用 JSON 陣列格式：每筆寫 type（word／collocation／phrase／grammar）、category（學校／家教／自己背）和卡片欄位。照匯入區的【英文包】範例貼上就好。");
+    if(!eItems) throw new Error("英文包請用 JSON 陣列格式：每筆寫 type（word／collocation／phrase／grammar）、category（單字可為核心字彙，其他主題為學校／家教／自己背）和卡片欄位。照匯入區的【英文包】範例貼上就好。");
     var counts={word:{added:0,updated:0},collocation:{added:0,updated:0},phrase:{added:0,updated:0},grammar:{added:0,updated:0}};
     var skippedItems=0;
     eItems.forEach(function(item){
@@ -1381,7 +1452,8 @@ function importPack(text){
         :(item.pattern||item.name)?"grammar"
         :item.word?"word":"";
       if(!type){ skippedItems++; return; }
-      var cat=normalizeWordCategory(item.category||item.source||item.分類)||"自己背";
+      var cat=(type==="word"?normalizeWordCategory(item.category||item.source||item.分類)
+        :normalizeSourceCategory(item.category||item.source||item.分類))||"自己背";
       if(type==="word"){
         var word=String(item.word||"").trim();
         if(!word){ skippedItems++; return; }
@@ -1484,7 +1556,7 @@ function importPack(text){
     var totalAdded=counts.word.added+counts.collocation.added+counts.phrase.added+counts.grammar.added;
     var totalUpdated=counts.word.updated+counts.collocation.updated+counts.phrase.updated+counts.grammar.updated;
     if(!totalAdded&&!totalUpdated)
-      throw new Error("英文包裡找不到可匯入的筆數。請確認每筆有 type（word／collocation／phrase／grammar）、category（學校／家教／自己背），單字寫 word、搭配詞寫 collocation、片語寫 phrase、文法寫 name。");
+      throw new Error("英文包裡找不到可匯入的筆數。請確認每筆有 type（word／collocation／phrase／grammar）、category（單字可為核心字彙，其他主題為學校／家教／自己背），單字寫 word、搭配詞寫 collocation、片語寫 phrase、文法寫 name。");
     msg="英文包匯入成功，已自動分流：單字新增 "+counts.word.added+" 筆、已存在更新 "+counts.word.updated+" 筆；"+
       "搭配詞新增 "+counts.collocation.added+" 筆、已存在更新 "+counts.collocation.updated+" 筆；"+
       "片語新增 "+counts.phrase.added+" 筆、已存在更新 "+counts.phrase.updated+" 筆；"+
@@ -1556,7 +1628,7 @@ function importPack(text){
         usage:String(item.usage||item.collocation||item.note||"").trim(),
         examples:normalizeExamples(item.examples)
       };
-      var pCat=normalizeWordCategory(item.category||item.source);
+      var pCat=normalizeSourceCategory(item.category||item.source);
       var pPrev=S.phrases.filter(function(x){return x.phrase.toLowerCase()===phrase.toLowerCase()&&(!pCat||phraseCategory(x)===pCat);})[0];
       if(pPrev){
         Object.keys(pFields).forEach(function(k){
@@ -1604,7 +1676,7 @@ function importPack(text){
         note:String(item.note||item.explanation||item.usage||"").trim(),
         examples:normalizeExamples(item.examples)
       };
-      var cCat=normalizeWordCategory(item.category||item.source);
+      var cCat=normalizeSourceCategory(item.category||item.source);
       var cPrev=S.collocations.filter(function(x){return x.collocation.toLowerCase()===collocation.toLowerCase()&&(!cCat||collocationCategory(x)===cCat);})[0];
       if(cPrev){
         Object.keys(cFields).forEach(function(k){
@@ -1654,7 +1726,7 @@ function importPack(text){
         examples:normalizeExamples(item.examples),
         questions:normalizeGrammarQuestions(item.questions)
       };
-      var gCat=normalizeWordCategory(item.category||item.source);
+      var gCat=normalizeSourceCategory(item.category||item.source);
       var gPrev=S.grammar.filter(function(x){return x.name===gName&&(!gCat||grammarCategory(x)===gCat);})[0];
       if(gPrev){
         Object.keys(gFields).forEach(function(k){
@@ -1935,7 +2007,7 @@ function viewToday(){
   html+=supplySummaryHtml();
 
   html+='<section class="card"><h2>家長匯入區</h2>'+
-    '<p class="dim small">步驟很簡單：① 茄皮給一段文字（英文包，裡面可以同時有單字、搭配詞、片語、文法）② 家長複製傳給你 ③ 你整段貼在下面按「匯入」，工具依每筆的 type（word／collocation／phrase／grammar）和 category（學校／家教／自己背）自動分流，不用分三次貼。重複匯入同一包不會重複建卡，也不會洗掉學習進度。其他包（進度包、考題包、數學題庫包等）也貼同一個框：【進度包】匯入後，任務會依序進「進度」分頁。'+
+    '<p class="dim small">步驟很簡單：① 茄皮給一段文字（英文包，裡面可以同時有單字、搭配詞、片語、文法）② 家長複製傳給你 ③ 你整段貼在下面按「匯入」，工具依每筆的 type（word／collocation／phrase／grammar）和 category 自動分流（單字可為核心字彙，其他主題為學校／家教／自己背），不用分三次貼。重複匯入同一包不會重複建卡，也不會洗掉學習進度。其他包（進度包、考題包、數學題庫包等）也貼同一個框：【進度包】匯入後，任務會依序進「進度」分頁。'+
     '紀錄存在這台裝置的瀏覽器裡：建議固定用同一台電腦當主場，匯入也貼進這一台；手機開同一條連結可以看，但紀錄不會自動同步，換裝置請用下方「資料備份」搬移。</p>'+
     importBoxHtml(["plan","english","words","collocations","phrases","grammar","exam","related","mathbank","qa","feynman","mistake"],"import-today")+'</section>';
 
@@ -2047,6 +2119,70 @@ function wordCardHtml(w,hideDelete){
     (hideDelete?"":'<div class="btn-row"><button type="button" class="btn danger" data-action="word-delete" data-id="'+w.id+'">刪除這個字</button></div>')+
     '</article>';
 }
+/* 學單字翻字卡：正面先想中文，點卡片翻到背面看完整資料，再點翻回正面。
+   背面不放任何按鈕／連結，避免巢狀互動元素；長內容在卡片內捲動。 */
+function wordStudyFlipHtml(w){
+  var due=w.dueDate<=todayStr();
+  var missing="（尚無，等家長【英文包】／【單字包】補齊）";
+  function row(k,v){ return "<dt>"+k+"</dt><dd>"+esc(v||missing)+"</dd>"; }
+  var kv=row("KK 音標",w.phonetic)+row("詞性",w.pos)+
+    row("字首",w.prefix)+row("字根",w.root)+row("字尾",w.suffix)+
+    row("衍生詞",w.derivatives)+row("同義詞",w.synonyms)+row("相反詞",w.antonyms);
+  var examples=(w.examples||[]).map(function(ex,i){
+    return '<div class="example"><p class="en">'+(i+1)+'. '+esc(stripMarkers(ex.en))+'</p>'+
+      (ex.zh?'<p class="dim small">'+esc(ex.zh)+'</p>':"")+'</div>';
+  }).join("");
+  if(!examples) examples='<div class="example"><p class="dim">例句'+missing+'</p></div>';
+  var info=wordGroupInfo(w);
+  var flipped=ui.wordStudyFlippedId===w.id;
+  var tags='<span class="tag navy">'+esc(info.category)+'</span><span class="tag">第 '+info.groupNumber+' 組</span>'+
+    (due?'<span class="tag red">今天到期</span>':'<span class="tag green">'+fmtDate(w.dueDate)+' 複習</span>');
+  var frontSub=[w.phonetic,w.pos].filter(Boolean).join("・");
+  return '<div class="flip-scene study-flip"><div class="flip-inner'+(flipped?" is-flipped":"")+'" id="flip-inner-study-word">'+
+    '<button type="button" class="flip-face front" data-action="word-study-flip" data-id="'+w.id+'" '+
+      'aria-label="翻面看 '+esc(w.word)+' 的中文意思與詳情" aria-pressed="'+flipped+'"'+
+      (flipped?' aria-hidden="true" tabindex="-1"':"")+'>'+
+      '<span class="flex">'+tags+'</span>'+
+      '<span class="flip-prompt">想一想：中文意思是什麼？</span>'+
+      '<span class="flip-main">'+esc(w.word)+
+        (frontSub?'<span class="flip-sub">'+esc(frontSub)+'</span>':"")+'</span>'+
+      '<span class="flip-hint">點卡片翻面看答案 ↻</span></button>'+
+    '<div class="flip-face back" role="button" data-action="word-study-flip" data-id="'+w.id+'" '+
+      'aria-label="翻回 '+esc(w.word)+' 正面" aria-pressed="'+flipped+'" tabindex="'+(flipped?"0":"-1")+'"'+
+      (flipped?"":' aria-hidden="true"')+'>'+
+      '<div class="flex">'+tags+'</div>'+
+      '<p class="flip-prompt" style="text-align:center">答案</p>'+
+      '<p class="flip-main" style="text-align:center">'+esc(w.meaningZh||"（尚無中文意思，等家長的英文包）")+'</p>'+
+      '<p class="flip-recap" style="text-align:center">'+esc(w.word)+'</p>'+
+      '<dl class="kv">'+kv+'</dl>'+
+      '<p class="dim small" style="margin-top:10px;font-weight:700">例句</p>'+examples+
+      '<p class="dim small" style="margin-top:10px">第 '+w.stage+' 階・已複習 '+w.repetitions+' 次・下次 '+esc(w.dueDate)+'</p>'+
+      ladderHtml(w.stage,WORD_LADDER)+
+      '<p class="flip-hint">點卡片翻回正面 ↩</p></div></div></div>'+
+    '<div class="btn-row"><button type="button" class="btn" id="flip-btn-study-word" '+
+      'data-action="word-study-flip" data-id="'+w.id+'" aria-pressed="'+flipped+'">'+
+      (flipped?"↩ 翻回正面":"↻ 翻到背面看答案")+'</button></div>';
+}
+function toggleWordStudyFlip(id){
+  var nowFlipped=ui.wordStudyFlippedId!==id;
+  ui.wordStudyFlippedId=nowFlipped?id:null;
+  var inner=document.getElementById("flip-inner-study-word");
+  if(!inner){ render(); return; }
+  var active=document.activeElement;
+  inner.classList.toggle("is-flipped",nowFlipped);
+  var front=inner.querySelector(".flip-face.front"), back=inner.querySelector(".flip-face.back");
+  if(front){ front.setAttribute("aria-hidden",nowFlipped?"true":"false");
+    front.setAttribute("aria-pressed",String(nowFlipped)); front.tabIndex=nowFlipped?-1:0; }
+  if(back){ back.setAttribute("aria-hidden",nowFlipped?"false":"true");
+    back.setAttribute("aria-pressed",String(nowFlipped)); back.tabIndex=nowFlipped?0:-1;
+    if(nowFlipped) back.scrollTop=0; }
+  var btn=document.getElementById("flip-btn-study-word");
+  if(btn){ btn.textContent=nowFlipped?"↩ 翻回正面":"↻ 翻到背面看答案";
+    btn.setAttribute("aria-pressed",String(nowFlipped)); }
+  if(active===front&&back) back.focus();
+  else if(active===back&&front) front.focus();
+}
+
 function attemptText(a){
   var lines=[(a.source==="related"?"相關詞":a.source==="datafill"?"資料填空練習":a.source==="collocation"?"搭配詞":a.source==="phrase"?"片語":a.source==="grammar"?"文法小考":"單字")+"考試成績："+a.title,
     "得分 "+a.score+"/"+a.total+"（"+new Date(a.createdAt).toLocaleString("zh-TW")+"）"];
@@ -2177,9 +2313,9 @@ function englishTopicNavHtml(){
       '" aria-pressed="'+on+'">'+t[1]+'</button>';
   }).join("")+'</nav>';
 }
-function categoryChipsHtml(action,filter,counts){
-  return '<div class="cat-chips" role="group" aria-label="依來源分類篩選">'+
-    ["全部"].concat(WORD_CATEGORIES).map(function(c){
+function categoryChipsHtml(action,filter,counts,categories){
+  return '<div class="cat-chips" role="group" aria-label="依分類篩選">'+
+    ["全部"].concat(categories||SOURCE_CATEGORIES).map(function(c){
       return '<button type="button" class="btn'+(filter===c?" primary":"")+'" data-action="'+action+
         '" data-category="'+esc(c)+'" aria-pressed="'+(filter===c)+'">'+esc(c)+'（'+counts[c]+'）</button>';
     }).join("")+'</div>';
@@ -2200,10 +2336,10 @@ function wordStudyHtml(){
   var counts={"全部":S.words.length};
   WORD_CATEGORIES.forEach(function(c){counts[c]=categoryWords(c).length;});
   var html='<section class="card"><h2>📚 學單字：先看卡片，學完再考試</h2>'+
-    '<p class="dim small">選來源分類（學校／家教／自己背）與組別，逐張翻看單字卡：KK 音標、詞性、中文意思、字首／字根／字尾拆解、衍生詞、同義詞、相反詞和多句例句（含翻譯）都在卡片上。也可以點下面的單字直接跳到那一張。看熟了再往下進考試（例句挖空／選擇題），另外還有資料填空與相關詞獨立考試。</p>'+
-    categoryChipsHtml("word-cat",filter,counts);
+    '<p class="dim small">選分類（學校／家教／自己背／核心字彙）與組別，點卡片來回翻看單字：KK 音標、詞性、中文意思、字首／字根／字尾拆解、衍生詞、同義詞、相反詞和多句例句（含翻譯）都在卡片上。點卡片可以來回翻面，也可以點下面的單字直接跳到那一張（換字會回到正面）。看熟了再往下進考試（例句挖空／選擇題），另外還有資料填空與相關詞獨立考試。</p>'+
+    categoryChipsHtml("word-cat",filter,counts,WORD_CATEGORIES);
   if(!S.words.length){
-    html+='<p class="empty">還沒有單字卡。家長把【單字包】貼到「今日」的家長匯入區，或貼到本頁下方匯入區，卡片就會出現在這裡（每張卡寫「分類: 學校／家教／自己背」，沒寫預設自己背）。</p>'+
+    html+='<p class="empty">還沒有單字卡。家長把【單字包】貼到「今日」的家長匯入區，或貼到本頁下方匯入區，卡片就會出現在這裡（每張卡寫「分類: 學校／家教／自己背／核心字彙」，沒寫預設自己背）。</p>'+
       '<div class="supply-alert"><p class="small"><strong>單字尚無資料，請家長匯入【單字包】；匯入後這裡就能學單字。</strong></p></div></section>';
     return html;
   }
@@ -2240,7 +2376,7 @@ function wordStudyHtml(){
       '" aria-pressed="'+(i===idx)+'">'+esc(w.word)+'</button>';
   }).join("")+'</div>'+
   '<p class="dim small">第 '+(idx+1)+' / '+study.list.length+' 張'+(filter!=="全部"?'・'+esc(filter)+'第 '+(study.groupIndex+1)+' 組':"")+'</p>'+
-  '<div style="margin-top:10px">'+wordCardHtml(cur,true)+'</div>'+
+  '<div style="margin-top:10px">'+wordStudyFlipHtml(cur)+'</div>'+
   '<div class="btn-row">'+
   '<button type="button" class="btn" data-action="word-study-prev" '+(idx<=0?"disabled":"")+'>← 上一個字</button>'+
   '<button type="button" class="btn" data-action="word-study-next" '+(idx>=study.list.length-1?"disabled":"")+'>下一個字 →</button>';
@@ -2259,12 +2395,12 @@ function viewVocab(){
   if(ui.examRun) return viewExamRun();
   var filter=ui.wordCategory||"全部";
   var due=dueWords().filter(function(w){return filter==="全部"||wordCategory(w)===filter;});
-  var html=headerHtml("英文・學單字","英文分五個主題：學單字、搭配詞、片語、文法、每日金句。單字先選來源分類（學校／家教／自己背）與組別看卡片學，學完才考試；每類十個一批、兩關往後背（新字關達 90%，再新字＋全部舊字累加關達 90% 解鎖下一組）。間隔重複 1 → 3 → 7 → 14 → 30 → 60 → 90 天，之後約半年抽考。");
+  var html=headerHtml("英文・學單字","英文分五個主題：學單字、搭配詞、片語、文法、每日金句。單字先選分類（學校／家教／自己背／核心字彙）與組別翻卡片學，學完才考試；每類十個一批、兩關往後背（新字關達 90%，再新字＋全部舊字累加關達 90% 解鎖下一組）。間隔重複 1 → 3 → 7 → 14 → 30 → 60 → 90 天，之後約半年抽考。");
   html+=englishTopicNavHtml();
   html+=wordStudyHtml();
   /* 到期複習（只含已開放組別）：雙向翻字卡，規格同搭配詞 */
   html+='<section class="card"><h2>到期複習（'+due.length+' 個）</h2>';
-  if(!S.words.length) html+='<p class="empty">還沒有單字。家長把【單字包】貼到「今日」的家長匯入區，或貼到下面匯入區，卡片就會出現。匯入時每張卡寫「分類: 學校／家教／自己背」，沒寫預設自己背。</p>';
+  if(!S.words.length) html+='<p class="empty">還沒有單字。家長把【單字包】貼到「今日」的家長匯入區，或貼到下面匯入區，卡片就會出現。匯入時每張卡寫「分類: 學校／家教／自己背／核心字彙」，沒寫預設自己背。</p>';
   else{
     html+=reviewModeHtml("word-review-mode",ui.wordReviewMode,"單字複習方向模式");
     if(!due.length){
@@ -2328,7 +2464,7 @@ function viewVocab(){
     '新字關通過後才開放第二關「累加關」：本組新字＋前面所有已背組別的全部舊字一起考（同分類，舊字不設上限、全部都考），也達 90% 才解鎖下一組；未達標重考累加關、不解鎖。兩關都通過才往後背，同一天可以連續累加，沒有每日上限。資料填空是練習，同樣先只出新字、新字關通過後才混入全部舊字，但不作為解鎖門檻。'+
     '答錯的題目同場最後再出現一次（重試不計入 90% 通過成績）；答錯的字（新字或舊字）回到第一階明天複習。考完把成績複製給家長，他就能出沒看過的新句子【考題包】。</p>'+
     '<p class="dim small">目前篩選：'+esc(filter)+'（在上方「學單字」區切換分類與組別）。</p>';
-  if(!S.words.length) html+='<p class="empty">還沒有單字。家長匯入【單字包】時，每張卡寫「分類: 學校／家教／自己背」（沒寫預設自己背），工具會依分類、匯入順序每 10 個分一組。</p>';
+  if(!S.words.length) html+='<p class="empty">還沒有單字。家長匯入【單字包】時，每張卡寫「分類: 學校／家教／自己背／核心字彙」（沒寫預設自己背），工具會依分類、匯入順序每 10 個分一組。</p>';
   else html+=catsToShow.map(categoryPanelHtml).join("");
   var mainExams=S.exams.filter(function(e){return e.source!=="related"&&e.source!=="datafill"&&e.source!=="collocation"&&e.source!=="phrase"&&e.source!=="grammar";});
   var datafillExams=S.exams.filter(function(e){return e.source==="datafill";});
@@ -2395,12 +2531,12 @@ function viewVocab(){
     '<textarea class="input" name="text" rows="4" placeholder="connection 連結&#10;environment"></textarea></label>'+
     '<div class="btn-row"><button type="submit" class="btn">加入清單</button></div></form>'+
     (needCards.length?'<div class="btn-row">'+copyBtn(
-      "請幫我把這些英文單字做成【單字包】，每張卡含：分類（照清單標的學校／家教／自己背）、KK 音標、詞性、中文意思、字首/字根/字尾拆解、衍生詞、同義詞、相反詞、3 句不同情境例句附翻譯，例句中用 ** ** 包住要考的單字型態（例如 **connections**）。格式照工具裡的範例。\n\n"+
+      "請幫我把這些英文單字做成【單字包】，每張卡含：分類（照清單標的學校／家教／自己背／核心字彙）、KK 音標、詞性、中文意思、字首/字根/字尾拆解、衍生詞、同義詞、相反詞、3 句不同情境例句附翻譯，例句中用 ** ** 包住要考的單字型態（例如 **connections**）。格式照工具裡的範例。\n\n"+
       needCards.map(function(w){return w.word+"（分類: "+wordCategory(w)+"）";}).join("\n"),
       "複製 "+needCards.length+" 個待補卡單字給家長")+'</div>':"")+
     '</section>';
   html+='<section class="card"><h2>家長匯入：英文包（一個框貼上，自動分流）</h2>'+
-    '<p class="dim small">步驟很簡單：① 茄皮給一段文字（英文包，裡面可以同時有單字、搭配詞、片語、文法）② 家長複製傳給你 ③ 你整段貼在下面按「匯入」，工具會依每筆的 type（word／collocation／phrase／grammar）和 category（學校／家教／自己背）自動分流到對應主題與分類，不用分三次貼。重複匯入同一包不會重複建卡，也不會洗掉學習進度。考題包、相關詞考題包也可以貼同一個框。</p>'+
+    '<p class="dim small">步驟很簡單：① 茄皮給一段文字（英文包，裡面可以同時有單字、搭配詞、片語、文法）② 家長複製傳給你 ③ 你整段貼在下面按「匯入」，工具會依每筆的 type（word／collocation／phrase／grammar）和 category 自動分流到對應主題與分類（單字可為核心字彙，其他主題為學校／家教／自己背），不用分三次貼。重複匯入同一包不會重複建卡，也不會洗掉學習進度。考題包、相關詞考題包也可以貼同一個框。</p>'+
     importBoxHtml(["english","words","collocations","phrases","grammar","exam","related"],"import-vocab")+'</section>';
   return html;
 }
@@ -2439,7 +2575,7 @@ function phraseStudyList(){
 function phraseStudyHtml(){
   var filter=ui.phraseCategory||"全部";
   var counts={"全部":S.phrases.length};
-  WORD_CATEGORIES.forEach(function(c){counts[c]=categoryPhrases(c).length;});
+  SOURCE_CATEGORIES.forEach(function(c){counts[c]=categoryPhrases(c).length;});
   var html='<section class="card"><h2>🧩 學片語：先看卡片，學完再考試</h2>'+
     '<p class="dim small">選來源分類（學校／家教／自己背）與組別，逐張看片語卡：中文意思、搭配／用法說明和例句（含翻譯）都在卡片上，也可以點下面的片語直接跳過去。看熟了再進考試（例句挖空填片語、選擇題）。</p>'+
     categoryChipsHtml("phrase-cat",filter,counts);
@@ -2605,7 +2741,7 @@ function viewPhrases(){
     }
   }
   html+='</section>';
-  var catsToShow=filter==="全部"?WORD_CATEGORIES.filter(function(c){return categoryPhrases(c).length;}):[filter];
+  var catsToShow=filter==="全部"?SOURCE_CATEGORIES.filter(function(c){return categoryPhrases(c).length;}):[filter];
   html+='<section class="card"><h2>片語考試・十個一批累加</h2>'+
     '<p class="dim small">目前篩選：'+esc(filter)+'（在上方「學片語」區切換分類與組別）。答錯的題目同場最後再出現一次（重試不計入 90% 通過成績）；答錯的片語回到第一階明天複習。</p>';
   if(!S.phrases.length) html+='<p class="empty">還沒有片語。家長匯入【英文包】或【片語包】時，每筆 category 寫學校／家教／自己背，工具會依分類、匯入順序每 10 個分一組。</p>';
@@ -2636,7 +2772,7 @@ function viewPhrases(){
   if(shown.length>30&&!ui.showAllPhrases) html+='<div class="btn-row"><button type="button" class="btn" data-action="phrases-more">顯示全部 '+shown.length+' 張</button></div>';
   html+='</section>';
   html+='<section class="card"><h2>家長匯入：英文包／片語包</h2>'+
-    '<p class="dim small">步驟很簡單：① 茄皮給一段文字（英文包或片語包）② 家長複製傳給你 ③ 你整段貼在下面按「匯入」，工具會自動分流到單字／搭配詞／片語／文法與學校／家教／自己背，不用分三次貼。重複匯入同一包不會重複建卡，也不會洗掉學習進度。</p>'+
+    '<p class="dim small">步驟很簡單：① 茄皮給一段文字（英文包或片語包）② 家長複製傳給你 ③ 你整段貼在下面按「匯入」，工具會自動分流到單字／搭配詞／片語／文法與對應分類（單字可為核心字彙，其他主題為學校／家教／自己背），不用分三次貼。重複匯入同一包不會重複建卡，也不會洗掉學習進度。</p>'+
     importBoxHtml(["english","phrases"],"import-phrases")+'</section>';
   return html;
 }
@@ -2675,7 +2811,7 @@ function collocationStudyList(){
 function collocationStudyHtml(){
   var filter=ui.collocationCategory||"全部";
   var counts={"全部":S.collocations.length};
-  WORD_CATEGORIES.forEach(function(c){counts[c]=categoryCollocations(c).length;});
+  SOURCE_CATEGORIES.forEach(function(c){counts[c]=categoryCollocations(c).length;});
   var html='<section class="card"><h2>🔗 學搭配詞：先看卡片，學完再考試</h2>'+
     '<p class="dim small">選來源分類（學校／家教／自己背）與組別，逐張看搭配詞卡：中文意思、搭配說明（為什麼這樣配／組成字意思）和例句（含翻譯）都在卡片上，也可以點下面的搭配詞直接跳過去。看熟了再進考試（例句挖空填搭配詞、選擇題）。</p>'+
     categoryChipsHtml("collocation-cat",filter,counts);
@@ -2878,7 +3014,7 @@ function viewCollocations(){
     }
   }
   html+='</section>';
-  var catsToShow=filter==="全部"?WORD_CATEGORIES.filter(function(c){return categoryCollocations(c).length;}):[filter];
+  var catsToShow=filter==="全部"?SOURCE_CATEGORIES.filter(function(c){return categoryCollocations(c).length;}):[filter];
   html+='<section class="card"><h2>搭配詞考試・十個一批累加</h2>'+
     '<p class="dim small">目前篩選：'+esc(filter)+'（在上方「學搭配詞」區切換分類與組別）。答錯的題目同場最後再出現一次（重試不計入 90% 通過成績）；答錯的搭配詞回到第一階明天複習。</p>';
   if(!S.collocations.length) html+='<p class="empty">還沒有搭配詞。家長匯入【英文包】或【搭配詞包】時，每筆 category 寫學校／家教／自己背，工具會依分類、匯入順序每 10 個分一組。</p>';
@@ -2909,7 +3045,7 @@ function viewCollocations(){
   if(shown.length>30&&!ui.showAllCollocations) html+='<div class="btn-row"><button type="button" class="btn" data-action="collocations-more">顯示全部 '+shown.length+' 張</button></div>';
   html+='</section>';
   html+='<section class="card"><h2>家長匯入：英文包／搭配詞包</h2>'+
-    '<p class="dim small">步驟很簡單：① 茄皮給一段文字（英文包或搭配詞包）② 家長複製傳給你 ③ 你整段貼在下面按「匯入」，工具會自動分流到單字／搭配詞／片語／文法與學校／家教／自己背，不用分三次貼。重複匯入同一包不會重複建卡，也不會洗掉學習進度。</p>'+
+    '<p class="dim small">步驟很簡單：① 茄皮給一段文字（英文包或搭配詞包）② 家長複製傳給你 ③ 你整段貼在下面按「匯入」，工具會自動分流到單字／搭配詞／片語／文法與對應分類（單字可為核心字彙，其他主題為學校／家教／自己背），不用分三次貼。重複匯入同一包不會重複建卡，也不會洗掉學習進度。</p>'+
     importBoxHtml(["english","collocations"],"import-collocations")+'</section>';
   return html;
 }
@@ -2939,7 +3075,7 @@ function grammarCardHtml(g,hideDelete){
 function grammarStudyHtml(){
   var filter=ui.grammarCategory||"全部";
   var counts={"全部":S.grammar.length};
-  WORD_CATEGORIES.forEach(function(c){counts[c]=categoryGrammar(c).length;});
+  SOURCE_CATEGORIES.forEach(function(c){counts[c]=categoryGrammar(c).length;});
   var html='<section class="card"><h2>🧱 學文法：先看卡片，再做小考</h2>'+
     '<p class="dim small">選來源分類（學校／家教／自己背），點文法點看完整詳情：句型、中文說明、例句（含翻譯）和常見陷阱。看懂了再做小考（選擇正確句型／改錯型選擇題）。</p>'+
     categoryChipsHtml("grammar-cat",filter,counts);
@@ -2971,7 +3107,7 @@ function viewGrammar(){
   html+=grammarStudyHtml();
   html+='<section class="card"><h2>文法小考</h2>'+
     '<p class="dim small">題目來自匯入文法包附的小考題；沒附題目的文法點，工具會用句型欄位自動出「選正確句型」題。答錯的文法點回到第一階、明天再練。</p>';
-  WORD_CATEGORIES.forEach(function(cat){
+  SOURCE_CATEGORIES.forEach(function(cat){
     var cards=categoryGrammar(cat);
     html+='<div class="cat-panel"><div class="flex"><h3>'+esc(cat)+'</h3>'+
       '<span class="tag navy">共 '+cards.length+' 個文法點</span>'+
@@ -2995,7 +3131,7 @@ function viewGrammar(){
   if(!shown.length) html+='<p class="empty">這個分類還沒有文法卡。</p>';
   html+='<div class="word-grid">'+shown.map(function(g){return grammarCardHtml(g);}).join("")+'</div></section>';
   html+='<section class="card"><h2>家長匯入：英文包／文法包</h2>'+
-    '<p class="dim small">步驟很簡單：① 茄皮給一段文字（英文包或文法包）② 家長複製傳給你 ③ 你整段貼在下面按「匯入」，工具會自動分流到單字／搭配詞／片語／文法與學校／家教／自己背，不用分三次貼。重複匯入同一包不會重複建卡，也不會洗掉學習進度。</p>'+
+    '<p class="dim small">步驟很簡單：① 茄皮給一段文字（英文包或文法包）② 家長複製傳給你 ③ 你整段貼在下面按「匯入」，工具會自動分流到單字／搭配詞／片語／文法與對應分類（單字可為核心字彙，其他主題為學校／家教／自己背），不用分三次貼。重複匯入同一包不會重複建卡，也不會洗掉學習進度。</p>'+
     importBoxHtml(["english","grammar"],"import-grammar")+'</section>';
   return html;
 }
@@ -3280,7 +3416,7 @@ function createFirstExam(mode,cat){
 }
 /* 片語考試：例句挖空填片語（頭尾提示）＋選擇題，兩關規則同單字 */
 function createPhraseExam(mode,cat){
-  cat=normalizeWordCategory(cat)||WORD_CATEGORIES.filter(function(c){return categoryPhrases(c).length;})[0]||"自己背";
+  cat=normalizeSourceCategory(cat)||SOURCE_CATEGORIES.filter(function(c){return categoryPhrases(c).length;})[0]||"自己背";
   var cur=currentPhraseGroup(cat);
   if(!cur) throw new Error("「"+cat+"」分類還沒有片語，先請家長匯入【英文包】或【片語包】（category 寫 "+cat+"）。");
   var phase=currentPhrasePhase(cat), stage=phraseGroupStage(cat);
@@ -3350,7 +3486,7 @@ function createPhraseExam(mode,cat){
 }
 /* 搭配詞考試：例句挖空填搭配詞（頭尾提示）＋選擇題，兩關規則同單字 */
 function createCollocationExam(mode,cat){
-  cat=normalizeWordCategory(cat)||WORD_CATEGORIES.filter(function(c){return categoryCollocations(c).length;})[0]||"自己背";
+  cat=normalizeSourceCategory(cat)||SOURCE_CATEGORIES.filter(function(c){return categoryCollocations(c).length;})[0]||"自己背";
   var cur=currentCollocationGroup(cat);
   if(!cur) throw new Error("「"+cat+"」分類還沒有搭配詞，先請家長匯入【英文包】或【搭配詞包】（category 寫 "+cat+"）。");
   var phase=currentCollocationPhase(cat), stage=collocationGroupStage(cat);
@@ -3420,7 +3556,7 @@ function createCollocationExam(mode,cat){
 }
 /* 文法小考：優先用匯入的小考題（選正確句型／改錯），沒有題目的卡用句型欄位自動出題 */
 function createGrammarExam(cat){
-  var filter=normalizeWordCategory(cat);
+  var filter=normalizeSourceCategory(cat);
   var cards=S.grammar.filter(function(g){return !filter||grammarCategory(g)===filter;});
   if(!cards.length) throw new Error("「"+(filter||"全部")+"」還沒有文法卡，先請家長匯入【英文包】或【文法包】。");
   var questions=[];
@@ -4057,20 +4193,21 @@ document.addEventListener("click",function(ev){
     }
     else if(action==="word-delete"){ S.words=S.words.filter(function(x){return x.id!==id;}); save(); showNotice("單字已刪除。"); }
     else if(action==="words-more"){ ui.showAllWords=true; render(); }
-    else if(action==="word-cat"){ ui.wordCategory=el.getAttribute("data-category")||"全部"; ui.showAllWords=false; ui.wordStudyGroup=null; ui.wordStudyId=null; resetReviewFlip("word"); ui.reviewWordId=null; render(); }
+    else if(action==="word-cat"){ ui.wordCategory=el.getAttribute("data-category")||"全部"; ui.showAllWords=false; ui.wordStudyGroup=null; ui.wordStudyId=null; ui.wordStudyFlippedId=null; resetReviewFlip("word"); ui.reviewWordId=null; render(); }
+    else if(action==="word-study-flip"){ toggleWordStudyFlip(id); }
     else if(action==="english-topic"){
-      ui.englishTopic=el.getAttribute("data-topic")||"words"; ui.examRun=null; render(); window.scrollTo({top:0});
+      ui.englishTopic=el.getAttribute("data-topic")||"words"; ui.examRun=null; ui.wordStudyFlippedId=null; render(); window.scrollTo({top:0});
     }
     else if(action==="word-study-group"){
       ui.wordCategory=el.getAttribute("data-category")||ui.wordCategory;
-      ui.wordStudyGroup=Number(el.getAttribute("data-group")); ui.wordStudyId=null; render();
+      ui.wordStudyGroup=Number(el.getAttribute("data-group")); ui.wordStudyId=null; ui.wordStudyFlippedId=null; render();
     }
-    else if(action==="word-study-pick"){ ui.wordStudyId=id; render(); }
+    else if(action==="word-study-pick"){ ui.wordStudyId=id; ui.wordStudyFlippedId=null; render(); }
     else if(action==="word-study-prev"||action==="word-study-next"){
       var wList=wordStudyList().list, wIdx=0;
       wList.forEach(function(w,i){ if(w.id===ui.wordStudyId) wIdx=i; });
       wIdx+=action==="word-study-next"?1:-1;
-      if(wList[wIdx]){ ui.wordStudyId=wList[wIdx].id; render(); }
+      if(wList[wIdx]){ ui.wordStudyId=wList[wIdx].id; ui.wordStudyFlippedId=null; render(); }
     }
     else if(action==="phrase-cat"){
       ui.phraseCategory=el.getAttribute("data-category")||"全部";
@@ -4241,7 +4378,7 @@ document.addEventListener("click",function(ev){
     else if(action==="reset-all"){
       if(!ui.confirmReset){ ui.confirmReset=true; render(); }
       else{
-        S=emptyState(); ensureWordGroupState(); ensurePhraseGroupState(); ensureCollocationGroupState(); save(); ui.confirmReset=false; ui.examRun=null; ui.mathRun=null; ui.wordCategory="全部"; ui.phraseCategory="全部"; ui.collocationCategory="全部"; ui.grammarCategory="全部"; ui.englishTopic="words";
+        S=emptyState(); ensureCoreVocabUnit13Seed(); ensureWordGroupState(); ensurePhraseGroupState(); ensureCollocationGroupState(); save(); ui.wordStudyFlippedId=null; ui.confirmReset=false; ui.examRun=null; ui.mathRun=null; ui.wordCategory="全部"; ui.phraseCategory="全部"; ui.collocationCategory="全部"; ui.grammarCategory="全部"; ui.englishTopic="words";
         showNotice("這台裝置的紀錄已清除，可以重新開始。");
       }
     }
@@ -4343,7 +4480,7 @@ document.addEventListener("submit",function(ev){
           throw new Error("這不像是學習工具的備份檔");
         var base=emptyState();
         Object.keys(base).forEach(function(k){ if(parsed[k]!==undefined) base[k]=parsed[k]; });
-        S=base; ensureWordGroupState(); ensurePhraseGroupState(); ensureCollocationGroupState(); save(); ui.examRun=null; ui.mathRun=null; ui.wordCategory="全部"; ui.phraseCategory="全部"; ui.collocationCategory="全部"; ui.grammarCategory="全部";
+        S=base; ensureCoreVocabUnit13Seed(); ensureWordGroupState(); ensurePhraseGroupState(); ensureCollocationGroupState(); save(); ui.wordStudyFlippedId=null; ui.examRun=null; ui.mathRun=null; ui.wordCategory="全部"; ui.phraseCategory="全部"; ui.collocationCategory="全部"; ui.grammarCategory="全部";
         showNotice("備份匯入完成："+S.words.length+" 個單字、"+S.collocations.length+" 個搭配詞、"+S.phrases.length+" 個片語、"+S.grammar.length+" 個文法點、"+S.mistakes.length+" 題錯題、國文已開 "+S.chineseProgress.length+" 則、金句已開 "+S.quoteProgress.length+" 句（略過紀錄也接上了），進度接上了。");
       };
       if(file&&file.files&&file.files[0]){
@@ -4356,7 +4493,8 @@ document.addEventListener("submit",function(ev){
     }
   }catch(err){ showNotice(err.message||String(err),true); }
 });
-if(ensureWordGroupState()||ensurePhraseGroupState()||ensureCollocationGroupState()) save();
+var seededCoreVocab=ensureCoreVocabUnit13Seed();
+if(seededCoreVocab||ensureWordGroupState()||ensurePhraseGroupState()||ensureCollocationGroupState()) save();
 render();
 </script>
 </body>
