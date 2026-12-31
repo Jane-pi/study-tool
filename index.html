@@ -846,6 +846,38 @@ function ensureCoreVocabUnit13Seed(){
   return changed;
 }
 
+
+/* ---------- 物理簡諧運動錯題種子 ----------
+   阿拍 2026-12-31 卡在參考圓投影的推導，要求加進錯題本。
+   seedVersions 只種一次：他刪掉後重新載入不會復活；若已有同題，
+   只補空欄位，不重置重做階梯與到期日。 */
+var PHYSICS_SHM_MISTAKE_SEED_VERSION = 1;
+var PHYSICS_SHM_MISTAKE = {
+  topic:"物理 4-2 簡諧運動（參考圓投影）",
+  problem:"等速圓周運動的點 P 投影到水平線上形成簡諧運動。為什麼 P 在圓的最上方時，明明有指向圓心的加速度，影子的水平加速度 a_x 卻是 0？請寫出由 x=R cosθ 推到 a_x=-ω²x 的過程。",
+  myAnswer:"一開始把 P 本身的向心加速度和影子的水平加速度混在一起，以為加速度垂直指向圓心時好像不會有影子；後來找到關鍵：那時加速度沒有水平分量。",
+  correctSolution:"先看影子位置：x=R cosθ。\nP 的向心加速度大小 a_c=v²/R=Rω²，方向永遠指向圓心；影子只沿水平方向移動，所以只取水平分量：a_x=-a_c cosθ=-Rω²cosθ。\n因為 x=R cosθ，所以 a_x=-ω²x。負號表示加速度方向和位移相反。\nP 在圓的最上方時，x=0，向心加速度垂直向下、沒有水平分量，因此 a_x=0；影子還在，只是落在圓心的水平位置。",
+  errorType:"概念不懂",
+  conceptNote:"【關鍵觀念】參考圓上的點做圓周運動，影子只看水平投影；位置、速度、加速度都要取水平分量。\n【錯在哪】把 P 的完整向心加速度，直接當成影子的水平加速度。\n【下次提醒】先問自己：現在要的是完整向量，還是 x 分量？P 在最上方／最下方時 a_x=0；P 在最右／最左時 |a_x| 最大。\n【費曼檢查】不用看答案，講一次為什麼 a_x=-ω²x 的負號代表加速度永遠把影子拉回平衡點。"
+};
+function ensurePhysicsShmMistakeSeed(){
+  if(!S.seedVersions||typeof S.seedVersions!=="object") S.seedVersions={};
+  if(Number(S.seedVersions.physicsShmMistake)>=PHYSICS_SHM_MISTAKE_SEED_VERSION) return false;
+  var prev=S.mistakes.filter(function(m){ return String(m.problem||"").trim()===PHYSICS_SHM_MISTAKE.problem; })[0];
+  if(prev){
+    ["topic","myAnswer","correctSolution","errorType","conceptNote"].forEach(function(k){
+      if(!String(prev[k]||"").trim()) prev[k]=PHYSICS_SHM_MISTAKE[k];
+    });
+  }else{
+    S.mistakes.unshift({id:uid(),topic:PHYSICS_SHM_MISTAKE.topic,problem:PHYSICS_SHM_MISTAKE.problem,
+      myAnswer:PHYSICS_SHM_MISTAKE.myAnswer,correctSolution:PHYSICS_SHM_MISTAKE.correctSolution,
+      errorType:PHYSICS_SHM_MISTAKE.errorType,conceptNote:PHYSICS_SHM_MISTAKE.conceptNote,
+      stage:1,intervalDays:1,repetitions:0,dueDate:addDays(todayStr(),1),mastered:false});
+  }
+  S.seedVersions.physicsShmMistake=PHYSICS_SHM_MISTAKE_SEED_VERSION;
+  return true;
+}
+
 /* ---------- 每日內容（國文／英文金句共用規則） ----------
    每天自動開 1 則、最多新開 3 則；舊則回顧不計上限。
    「我之前就看過了」：這則當作沒有顯示——永久略過、不再出現，
@@ -4489,7 +4521,7 @@ document.addEventListener("click",function(ev){
     else if(action==="reset-all"){
       if(!ui.confirmReset){ ui.confirmReset=true; render(); }
       else{
-        S=emptyState(); ensureCoreVocabUnit13Seed(); ensureWordGroupState(); ensurePhraseGroupState(); ensureCollocationGroupState(); save(); ui.wordStudyFlippedId=null; ui.confirmReset=false; ui.examRun=null; ui.mathRun=null; ui.wordCategory="全部"; ui.phraseCategory="全部"; ui.collocationCategory="全部"; ui.grammarCategory="全部"; ui.englishTopic="words";
+        S=emptyState(); ensureCoreVocabUnit13Seed(); ensurePhysicsShmMistakeSeed(); ensureWordGroupState(); ensurePhraseGroupState(); ensureCollocationGroupState(); save(); ui.wordStudyFlippedId=null; ui.confirmReset=false; ui.examRun=null; ui.mathRun=null; ui.wordCategory="全部"; ui.phraseCategory="全部"; ui.collocationCategory="全部"; ui.grammarCategory="全部"; ui.englishTopic="words";
         showNotice("這台裝置的紀錄已清除，可以重新開始。");
       }
     }
@@ -4591,7 +4623,7 @@ document.addEventListener("submit",function(ev){
           throw new Error("這不像是學習工具的備份檔");
         var base=emptyState();
         Object.keys(base).forEach(function(k){ if(parsed[k]!==undefined) base[k]=parsed[k]; });
-        S=base; ensureCoreVocabUnit13Seed(); ensureWordGroupState(); ensurePhraseGroupState(); ensureCollocationGroupState(); save(); ui.wordStudyFlippedId=null; ui.examRun=null; ui.mathRun=null; ui.wordCategory="全部"; ui.phraseCategory="全部"; ui.collocationCategory="全部"; ui.grammarCategory="全部";
+        S=base; ensureCoreVocabUnit13Seed(); ensurePhysicsShmMistakeSeed(); ensureWordGroupState(); ensurePhraseGroupState(); ensureCollocationGroupState(); save(); ui.wordStudyFlippedId=null; ui.examRun=null; ui.mathRun=null; ui.wordCategory="全部"; ui.phraseCategory="全部"; ui.collocationCategory="全部"; ui.grammarCategory="全部";
         showNotice("備份匯入完成："+S.words.length+" 個單字、"+S.collocations.length+" 個搭配詞、"+S.phrases.length+" 個片語、"+S.grammar.length+" 個文法點、"+S.mistakes.length+" 題錯題、國文已開 "+S.chineseProgress.length+" 則、金句已開 "+S.quoteProgress.length+" 句（略過紀錄也接上了），進度接上了。");
       };
       if(file&&file.files&&file.files[0]){
@@ -4605,7 +4637,8 @@ document.addEventListener("submit",function(ev){
   }catch(err){ showNotice(err.message||String(err),true); }
 });
 var seededCoreVocab=ensureCoreVocabUnit13Seed();
-if(seededCoreVocab||ensureWordGroupState()||ensurePhraseGroupState()||ensureCollocationGroupState()) save();
+var seededPhysicsShmMistake=ensurePhysicsShmMistakeSeed();
+if(seededCoreVocab||seededPhysicsShmMistake||ensureWordGroupState()||ensurePhraseGroupState()||ensureCollocationGroupState()) save();
 render();
 </script>
 </body>
