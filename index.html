@@ -88,6 +88,10 @@ input[type=range]{width:100%;accent-color:var(--accent);min-height:2.5rem}
 .word-card{background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);padding:16px}
 .word-head{font-size:1.6rem;font-weight:800;font-family:var(--serif)}
 .phonetic{color:var(--dim)}
+.word-speak{background:none;border:none;padding:0;color:inherit;cursor:pointer;text-align:left}
+.word-speak:hover{color:var(--accent);text-decoration:underline;text-underline-offset:4px}
+.speak-btn{display:inline-flex;align-items:center;justify-content:center;gap:6px}
+.speak-btn.speaking,.btn.speaking{border-color:var(--accent);background:var(--surface2);color:var(--accent)}
 .kv{display:grid;grid-template-columns:4.6em 1fr;gap:2px 10px;margin-top:10px;font-size:.95rem}
 .kv dt{color:var(--dim);font-weight:600}
 .kv dd{margin:0;white-space:pre-wrap;word-break:break-word}
@@ -448,6 +452,90 @@ var TABS = [
   {id:"chinese",label:"國文",icon:"📖"},{id:"ask",label:"提問",icon:"💬"}
 ];
 function showNotice(msg,isErr){ ui.notice=msg; ui.noticeErr=!!isErr; render(); window.scrollTo({top:0,behavior:"smooth"}); }
+
+/* 英文發音：用瀏覽器內建語音合成，不需音檔或網路服務。
+   點單字／片語／搭配詞本身，或卡片旁的喇叭按鈕，就會唸出來；
+   iPhone Safari 需要在點擊當下啟動，所以只在使用者點擊時呼叫。 */
+var englishVoice=null, speechToken=0;
+function pickEnglishVoice(){
+  if(!("speechSynthesis" in window)) return null;
+  var voices=window.speechSynthesis.getVoices()||[];
+  var english=voices.filter(function(v){ return /^en([-_]|$)/i.test(v.lang||""); });
+  if(!english.length) return null;
+  var preferred=["Samantha","Google US English","Microsoft Aria","Microsoft Jenny","Alex","Karen","Daniel"];
+  for(var i=0;i<preferred.length;i++){
+    var hit=english.filter(function(v){ return v.name.indexOf(preferred[i])>=0; })[0];
+    if(hit) return hit;
+  }
+  return english.filter(function(v){ return /^en[-_]US$/i.test(v.lang)&&v.localService; })[0]||
+    english.filter(function(v){ return /^en[-_]US$/i.test(v.lang); })[0]||
+    english.filter(function(v){ return /^en[-_]GB$/i.test(v.lang); })[0]||english[0];
+}
+if("speechSynthesis" in window){
+  englishVoice=pickEnglishVoice();
+  if(window.speechSynthesis.addEventListener)
+    window.speechSynthesis.addEventListener("voiceschanged",function(){ englishVoice=pickEnglishVoice(); });
+}
+function speakButtonHtml(text,label,extraClass){
+  var clean=stripMarkers(String(text||"")).trim();
+  if(!clean) return "";
+  return '<button type="button" class="btn speak-btn '+(extraClass||"")+'" data-action="speak-english" '+
+    'data-text="'+esc(clean)+'" aria-label="'+esc(label||("聽 "+clean+" 的發音"))+'">🔊 '+
+    esc(label||"聽發音")+'</button>';
+}
+function speakEnglish(text,btn){
+  var clean=stripMarkers(String(text||"")).replace(/\s+/g," ").trim();
+  if(!clean) return;
+  if(!("speechSynthesis" in window)||typeof SpeechSynthesisUtterance==="undefined"){
+    showNotice("這個瀏覽器不支援點讀發音，請換 Safari 或 Chrome 再試。",true);
+    return;
+  }
+  var synth=window.speechSynthesis;
+  var token=++speechToken;
+  document.querySelectorAll(".speak-btn.speaking").forEach(function(b){
+    b.classList.remove("speaking");
+    if(b.getAttribute("data-original-label")) b.textContent=b.getAttribute("data-original-label");
+  });
+  var original=btn?btn.textContent:"";
+  function restore(){
+    if(token!==speechToken||!btn) return;
+    btn.classList.remove("speaking");
+    btn.textContent=original;
+    btn.removeAttribute("aria-pressed");
+  }
+  if(btn){
+    btn.setAttribute("data-original-label",original);
+    btn.classList.add("speaking");
+    btn.textContent="🔊 播放中…";
+    btn.setAttribute("aria-pressed","true");
+  }
+  try{
+    var utter=new SpeechSynthesisUtterance(clean);
+    utter.lang="en-US";
+    utter.rate=clean.split(" ").length>3?0.9:0.82;
+    utter.pitch=1;
+    englishVoice=englishVoice||pickEnglishVoice();
+    if(englishVoice) utter.voice=englishVoice;
+    utter.onend=restore;
+    utter.onerror=function(ev){
+      restore();
+      if(ev&&ev.error&&ev.error!=="interrupted"&&ev.error!=="canceled"&&btn)
+        btn.textContent="🔊 再點一次";
+    };
+    var startSpeaking=function(){
+      if(token!==speechToken) return;
+      if(synth.paused) synth.resume();
+      synth.speak(utter);
+    };
+    /* iOS Safari 在 cancel 後立刻 speak 有時會吞掉聲音，先取消舊的再稍微延後。 */
+    if(synth.speaking||synth.pending){ synth.cancel(); window.setTimeout(startSpeaking,60); }
+    else startSpeaking();
+    window.setTimeout(restore,Math.min(12000,1800+clean.length*180));
+  }catch(e){
+    restore();
+    if(btn) btn.textContent="🔊 再點一次";
+  }
+}
 
 /* 到期複習翻字卡（單字／搭配詞／片語共用）：
    - 點卡片正面↔背面來回翻，不限次數；第一次翻到背面後自評按鈕出現，
@@ -2107,7 +2195,8 @@ function wordCardHtml(w,hideDelete){
   }).join("");
   if(!examples) examples='<div class="example"><p class="dim">例句'+missing+'</p></div>';
   var info=wordGroupInfo(w);
-  return '<article class="word-card"><div class="flex"><span class="word-head">'+esc(w.word)+'</span>'+
+  return '<article class="word-card"><div class="flex"><button type="button" class="word-head word-speak" data-action="speak-english" data-text="'+esc(w.word)+'" aria-label="聽 '+esc(w.word)+' 的發音">'+esc(w.word)+'</button>'+
+    speakButtonHtml(w.word,"聽發音")+
     (w.phonetic?'<span class="phonetic">'+esc(w.phonetic)+'</span>':"")+
     (w.pos?'<span class="tag">'+esc(w.pos)+'</span>':"")+
     '<span class="tag navy">'+esc(info.category)+'</span><span class="tag">第 '+info.groupNumber+' 組</span>'+
@@ -2146,7 +2235,7 @@ function wordStudyFlipHtml(w){
       '<span class="flip-prompt">想一想：中文意思是什麼？</span>'+
       '<span class="flip-main">'+esc(w.word)+
         (frontSub?'<span class="flip-sub">'+esc(frontSub)+'</span>':"")+'</span>'+
-      '<span class="flip-hint">點卡片翻面看答案 ↻</span></button>'+
+      '<span class="flip-hint">點卡片翻面看答案 ↻・點下方喇叭聽發音 🔊</span></button>'+
     '<div class="flip-face back" role="button" data-action="word-study-flip" data-id="'+w.id+'" '+
       'aria-label="翻回 '+esc(w.word)+' 正面" aria-pressed="'+flipped+'" tabindex="'+(flipped?"0":"-1")+'"'+
       (flipped?"":' aria-hidden="true"')+'>'+
@@ -2159,7 +2248,8 @@ function wordStudyFlipHtml(w){
       '<p class="dim small" style="margin-top:10px">第 '+w.stage+' 階・已複習 '+w.repetitions+' 次・下次 '+esc(w.dueDate)+'</p>'+
       ladderHtml(w.stage,WORD_LADDER)+
       '<p class="flip-hint">點卡片翻回正面 ↩</p></div></div></div>'+
-    '<div class="btn-row"><button type="button" class="btn" id="flip-btn-study-word" '+
+    '<div class="btn-row">'+speakButtonHtml(w.word,"聽「"+w.word+"」發音")+
+    '<button type="button" class="btn" id="flip-btn-study-word" '+
       'data-action="word-study-flip" data-id="'+w.id+'" aria-pressed="'+flipped+'">'+
       (flipped?"↩ 翻回正面":"↻ 翻到背面看答案")+'</button></div>';
 }
@@ -2336,7 +2426,7 @@ function wordStudyHtml(){
   var counts={"全部":S.words.length};
   WORD_CATEGORIES.forEach(function(c){counts[c]=categoryWords(c).length;});
   var html='<section class="card"><h2>📚 學單字：先看卡片，學完再考試</h2>'+
-    '<p class="dim small">選分類（學校／家教／自己背／核心字彙）與組別，點卡片來回翻看單字：KK 音標、詞性、中文意思、字首／字根／字尾拆解、衍生詞、同義詞、相反詞和多句例句（含翻譯）都在卡片上。點卡片可以來回翻面，也可以點下面的單字直接跳到那一張（換字會回到正面）。看熟了再往下進考試（例句挖空／選擇題），另外還有資料填空與相關詞獨立考試。</p>'+
+    '<p class="dim small">選分類（學校／家教／自己背／核心字彙）與組別，點卡片來回翻看單字：KK 音標、詞性、中文意思、字首／字根／字尾拆解、衍生詞、同義詞、相反詞和多句例句（含翻譯）都在卡片上。點卡片可以來回翻面，也可以點下面的單字直接跳到那一張並聽發音（換字會回到正面）；卡片下方也有喇叭按鈕可以重聽。看熟了再往下進考試（例句挖空／選擇題），另外還有資料填空與相關詞獨立考試。</p>'+
     categoryChipsHtml("word-cat",filter,counts,WORD_CATEGORIES);
   if(!S.words.length){
     html+='<p class="empty">還沒有單字卡。家長把【單字包】貼到「今日」的家長匯入區，或貼到本頁下方匯入區，卡片就會出現在這裡（每張卡寫「分類: 學校／家教／自己背／核心字彙」，沒寫預設自己背）。</p>'+
@@ -2373,7 +2463,7 @@ function wordStudyHtml(){
   var cur=study.list[idx];
   html+='<div class="group-tags" role="group" aria-label="點選單字看詳情">'+study.list.map(function(w,i){
     return '<button type="button" class="btn'+(i===idx?" primary":"")+'" data-action="word-study-pick" data-id="'+w.id+
-      '" aria-pressed="'+(i===idx)+'">'+esc(w.word)+'</button>';
+      '" aria-pressed="'+(i===idx)+'" aria-label="看並聽 '+esc(w.word)+'">🔊 '+esc(w.word)+'</button>';
   }).join("")+'</div>'+
   '<p class="dim small">第 '+(idx+1)+' / '+study.list.length+' 張'+(filter!=="全部"?'・'+esc(filter)+'第 '+(study.groupIndex+1)+' 組':"")+'</p>'+
   '<div style="margin-top:10px">'+wordStudyFlipHtml(cur)+'</div>'+
@@ -2450,6 +2540,7 @@ function viewVocab(){
               (ex.zh?'<p class="dim small">'+esc(ex.zh)+'</p>':"")+'</div>';
           }).join(""):'<div class="example"><p class="dim">例句（尚無，等家長【英文包】／【單字包】補齊）</p></div>')+
         '<p class="flip-hint" style="text-align:center">點卡片翻回正面 ↩</p></div></div></div>';
+      html+='<div class="btn-row">'+speakButtonHtml(cur.word,zhToEn?"聽發音（提示）":"聽「"+cur.word+"」發音")+'</div>';
       html+=reviewGradeHtml("word","word-grade",cur.id,seenAnswer,flipped);
       if(reviewState.queue.length>1) html+='<p class="dim small" style="margin-top:8px">本場後面還有 '+(reviewState.queue.length-1)+' 張（包含忘記後排回來的卡），評完這張自動換下一張。</p>';
       else if(reviewState.forgetCounts[cur.id]) html+='<p class="dim small" style="margin-top:8px">這張是本場最後一張；再按忘記會馬上再出現一次，直到評為模糊／記得／熟練。</p>';
@@ -2551,7 +2642,8 @@ function phraseCardHtml(ph,hideDelete){
   }).join("");
   if(!examples) examples='<div class="example"><p class="dim">例句'+missing+'</p></div>';
   var info=phraseGroupInfo(ph);
-  return '<article class="word-card"><div class="flex"><span class="word-head">'+esc(ph.phrase)+'</span>'+
+  return '<article class="word-card"><div class="flex"><button type="button" class="word-head word-speak" data-action="speak-english" data-text="'+esc(ph.phrase)+'" aria-label="聽 '+esc(ph.phrase)+' 的發音">'+esc(ph.phrase)+'</button>'+
+    speakButtonHtml(ph.phrase,"聽發音")+
     '<span class="tag navy">'+esc(info.category)+'</span><span class="tag">第 '+info.groupNumber+' 組</span>'+
     '<span class="spacer"></span>'+(due?'<span class="tag red">今天到期</span>':'<span class="tag green">'+fmtDate(ph.dueDate)+' 複習</span>')+
     '</div><p style="font-size:1.1rem;font-weight:600">'+esc(ph.meaningZh||"（尚無中文意思，等家長的英文包）")+'</p>'+
@@ -2614,7 +2706,7 @@ function phraseStudyHtml(){
   var cur=study.list[idx];
   html+='<div class="group-tags" role="group" aria-label="點選片語看詳情">'+study.list.map(function(ph,i){
     return '<button type="button" class="btn'+(i===idx?" primary":"")+'" data-action="phrase-study-pick" data-id="'+ph.id+
-      '" aria-pressed="'+(i===idx)+'">'+esc(ph.phrase)+'</button>';
+      '" aria-pressed="'+(i===idx)+'" aria-label="看並聽 '+esc(ph.phrase)+'">🔊 '+esc(ph.phrase)+'</button>';
   }).join("")+'</div>'+
   '<p class="dim small">第 '+(idx+1)+' / '+study.list.length+' 張'+(filter!=="全部"?'・'+esc(filter)+'第 '+(study.groupIndex+1)+' 組':"")+'</p>'+
   '<div style="margin-top:10px">'+phraseCardHtml(cur,true)+'</div>'+
@@ -2735,6 +2827,7 @@ function viewPhrases(){
               (ex.zh?'<p class="dim small">'+esc(ex.zh)+'</p>':"")+'</div>';
           }).join(""):'<div class="example"><p class="dim">例句（尚無，等家長【英文包】／【片語包】補齊）</p></div>')+
         '<p class="flip-hint" style="text-align:center">點卡片翻回正面 ↩</p></div></div></div>';
+      html+='<div class="btn-row">'+speakButtonHtml(cur.phrase,zhToEn?"聽發音（提示）":"聽片語發音")+'</div>';
       html+=reviewGradeHtml("phrase","phrase-grade",cur.id,seenAnswer,flipped);
       if(reviewState.queue.length>1) html+='<p class="dim small" style="margin-top:8px">本場後面還有 '+(reviewState.queue.length-1)+' 張（包含忘記後排回來的卡），評完這張自動換下一張。</p>';
       else if(reviewState.forgetCounts[cur.id]) html+='<p class="dim small" style="margin-top:8px">這張是本場最後一張；再按忘記會馬上再出現一次，直到評為模糊／記得／熟練。</p>';
@@ -2787,7 +2880,8 @@ function collocationCardHtml(co,hideDelete){
   }).join("");
   if(!examples) examples='<div class="example"><p class="dim">例句'+missing+'</p></div>';
   var info=collocationGroupInfo(co);
-  return '<article class="word-card"><div class="flex"><span class="word-head">'+esc(co.collocation)+'</span>'+
+  return '<article class="word-card"><div class="flex"><button type="button" class="word-head word-speak" data-action="speak-english" data-text="'+esc(co.collocation)+'" aria-label="聽 '+esc(co.collocation)+' 的發音">'+esc(co.collocation)+'</button>'+
+    speakButtonHtml(co.collocation,"聽發音")+
     '<span class="tag navy">'+esc(info.category)+'</span><span class="tag">第 '+info.groupNumber+' 組</span>'+
     '<span class="spacer"></span>'+(due?'<span class="tag red">今天到期</span>':'<span class="tag green">'+fmtDate(co.dueDate)+' 複習</span>')+
     '</div><p style="font-size:1.1rem;font-weight:600">'+esc(co.meaningZh||"（尚無中文意思，等家長的英文包）")+'</p>'+
@@ -2850,7 +2944,7 @@ function collocationStudyHtml(){
   var cur=study.list[idx];
   html+='<div class="group-tags" role="group" aria-label="點選搭配詞看詳情">'+study.list.map(function(co,i){
     return '<button type="button" class="btn'+(i===idx?" primary":"")+'" data-action="collocation-study-pick" data-id="'+co.id+
-      '" aria-pressed="'+(i===idx)+'">'+esc(co.collocation)+'</button>';
+      '" aria-pressed="'+(i===idx)+'" aria-label="看並聽 '+esc(co.collocation)+'">🔊 '+esc(co.collocation)+'</button>';
   }).join("")+'</div>'+
   '<p class="dim small">第 '+(idx+1)+' / '+study.list.length+' 張'+(filter!=="全部"?'・'+esc(filter)+'第 '+(study.groupIndex+1)+' 組':"")+'</p>'+
   '<div style="margin-top:10px">'+collocationCardHtml(cur,true)+'</div>'+
@@ -3008,6 +3102,7 @@ function viewCollocations(){
               (ex.zh?'<p class="dim small">'+esc(ex.zh)+'</p>':"")+'</div>';
           }).join(""):'<div class="example"><p class="dim">例句（尚無，等家長【英文包】／【搭配詞包】補齊）</p></div>')+
         '<p class="flip-hint" style="text-align:center">點卡片翻回正面 ↩</p></div></div></div>';
+      html+='<div class="btn-row">'+speakButtonHtml(cur.collocation,zhToEn?"聽發音（提示）":"聽搭配詞發音")+'</div>';
       html+=reviewGradeHtml("collocation","collocation-grade",cur.id,seenAnswer,flipped);
       if(reviewState.queue.length>1) html+='<p class="dim small" style="margin-top:8px">本場後面還有 '+(reviewState.queue.length-1)+' 張（包含忘記後排回來的卡），評完這張自動換下一張。</p>';
       else if(reviewState.forgetCounts[cur.id]) html+='<p class="dim small" style="margin-top:8px">這張是本場最後一張；再按忘記會馬上再出現一次，直到評為模糊／記得／熟練。</p>';
@@ -4181,6 +4276,7 @@ document.addEventListener("click",function(ev){
       if(t){ t.status=el.getAttribute("data-status"); if(t.status==="done") t.progress=100; save(); render(); }
     }
     else if(action==="task-delete"){ S.tasks=S.tasks.filter(function(x){return x.id!==id;}); save(); showNotice("任務已刪除。"); }
+    else if(action==="speak-english"){ speakEnglish(el.getAttribute("data-text"),el); }
     else if(action==="word-flip"){ toggleReviewFlip("word",id); }
     else if(action==="word-review-mode"){
       var wordReviewMode=el.getAttribute("data-mode");
@@ -4202,12 +4298,17 @@ document.addEventListener("click",function(ev){
       ui.wordCategory=el.getAttribute("data-category")||ui.wordCategory;
       ui.wordStudyGroup=Number(el.getAttribute("data-group")); ui.wordStudyId=null; ui.wordStudyFlippedId=null; render();
     }
-    else if(action==="word-study-pick"){ ui.wordStudyId=id; ui.wordStudyFlippedId=null; render(); }
+    else if(action==="word-study-pick"){
+      ui.wordStudyId=id; ui.wordStudyFlippedId=null; render();
+      var pickedWord=S.words.filter(function(w){return w.id===id;})[0];
+      if(pickedWord) speakEnglish(pickedWord.word,document.querySelector('[data-action="word-study-pick"][data-id="'+id+'"]'));
+    }
     else if(action==="word-study-prev"||action==="word-study-next"){
       var wList=wordStudyList().list, wIdx=0;
       wList.forEach(function(w,i){ if(w.id===ui.wordStudyId) wIdx=i; });
       wIdx+=action==="word-study-next"?1:-1;
-      if(wList[wIdx]){ ui.wordStudyId=wList[wIdx].id; ui.wordStudyFlippedId=null; render(); }
+      if(wList[wIdx]){ ui.wordStudyId=wList[wIdx].id; ui.wordStudyFlippedId=null; render();
+        speakEnglish(wList[wIdx].word,document.querySelector('[data-action="word-study-pick"][data-id="'+wList[wIdx].id+'"]')); }
     }
     else if(action==="phrase-cat"){
       ui.phraseCategory=el.getAttribute("data-category")||"全部";
@@ -4223,12 +4324,17 @@ document.addEventListener("click",function(ev){
       ui.phraseCategory=el.getAttribute("data-category")||ui.phraseCategory;
       ui.phraseStudyGroup=Number(el.getAttribute("data-group")); ui.phraseStudyId=null; render();
     }
-    else if(action==="phrase-study-pick"){ ui.phraseStudyId=id; render(); }
+    else if(action==="phrase-study-pick"){
+      ui.phraseStudyId=id; render();
+      var pickedPhrase=S.phrases.filter(function(ph){return ph.id===id;})[0];
+      if(pickedPhrase) speakEnglish(pickedPhrase.phrase,document.querySelector('[data-action="phrase-study-pick"][data-id="'+id+'"]'));
+    }
     else if(action==="phrase-study-prev"||action==="phrase-study-next"){
       var pList=phraseStudyList().list, pIdx=0;
       pList.forEach(function(ph,i){ if(ph.id===ui.phraseStudyId) pIdx=i; });
       pIdx+=action==="phrase-study-next"?1:-1;
-      if(pList[pIdx]){ ui.phraseStudyId=pList[pIdx].id; render(); }
+      if(pList[pIdx]){ ui.phraseStudyId=pList[pIdx].id; render();
+        speakEnglish(pList[pIdx].phrase,document.querySelector('[data-action="phrase-study-pick"][data-id="'+pList[pIdx].id+'"]')); }
     }
     else if(action==="phrase-flip"){ toggleReviewFlip("phrase",id); }
     else if(action==="phrase-grade"){
@@ -4255,12 +4361,17 @@ document.addEventListener("click",function(ev){
       ui.collocationCategory=el.getAttribute("data-category")||ui.collocationCategory;
       ui.collocationStudyGroup=Number(el.getAttribute("data-group")); ui.collocationStudyId=null; render();
     }
-    else if(action==="collocation-study-pick"){ ui.collocationStudyId=id; render(); }
+    else if(action==="collocation-study-pick"){
+      ui.collocationStudyId=id; render();
+      var pickedCollocation=S.collocations.filter(function(co){return co.id===id;})[0];
+      if(pickedCollocation) speakEnglish(pickedCollocation.collocation,document.querySelector('[data-action="collocation-study-pick"][data-id="'+id+'"]'));
+    }
     else if(action==="collocation-study-prev"||action==="collocation-study-next"){
       var cList=collocationStudyList().list, cIdx=0;
       cList.forEach(function(co,i){ if(co.id===ui.collocationStudyId) cIdx=i; });
       cIdx+=action==="collocation-study-next"?1:-1;
-      if(cList[cIdx]){ ui.collocationStudyId=cList[cIdx].id; render(); }
+      if(cList[cIdx]){ ui.collocationStudyId=cList[cIdx].id; render();
+        speakEnglish(cList[cIdx].collocation,document.querySelector('[data-action="collocation-study-pick"][data-id="'+cList[cIdx].id+'"]')); }
     }
     else if(action==="collocation-flip"){ toggleReviewFlip("collocation",id); }
     else if(action==="collocation-grade"){
