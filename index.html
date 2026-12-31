@@ -850,25 +850,31 @@ function ensureCoreVocabUnit13Seed(){
 /* ---------- 物理簡諧運動錯題種子 ----------
    阿拍 2026-12-31 卡在參考圓投影的推導，要求加進錯題本。
    seedVersions 只種一次：他刪掉後重新載入不會復活；若已有同題，
-   只補空欄位，不重置重做階梯與到期日。 */
-var PHYSICS_SHM_MISTAKE_SEED_VERSION = 1;
+   只補空欄位與新版觀念，不重置重做階梯與到期日。
+   v2 補上 cosθ 正負與 a_x 方向的判斷。 */
+var PHYSICS_SHM_MISTAKE_SEED_VERSION = 2;
+var PHYSICS_SHM_DIRECTION_SOLUTION = "方向判斷：公式裡的 a_c 是正的大小，a_x 是帶正負號的水平分量。cosθ>0 時影子在平衡點右邊，a_x=-a_c cosθ<0，所以加速度向左；cosθ<0 時影子在平衡點左邊，a_x>0，所以加速度向右；cosθ=0 時 a_x=0。也就是加速度永遠把影子拉回平衡點。";
+var PHYSICS_SHM_DIRECTION_NOTE = "【方向判斷】a_c 只表示大小，負號負責把方向寫進 a_x：cosθ>0 → a_x 向左；cosθ<0 → a_x 向右；cosθ=0 → a_x=0。不要把 a_c 本身想成向右。";
 var PHYSICS_SHM_MISTAKE = {
   topic:"物理 4-2 簡諧運動（參考圓投影）",
   problem:"等速圓周運動的點 P 投影到水平線上形成簡諧運動。為什麼 P 在圓的最上方時，明明有指向圓心的加速度，影子的水平加速度 a_x 卻是 0？請寫出由 x=R cosθ 推到 a_x=-ω²x 的過程。",
   myAnswer:"一開始把 P 本身的向心加速度和影子的水平加速度混在一起，以為加速度垂直指向圓心時好像不會有影子；後來找到關鍵：那時加速度沒有水平分量。",
-  correctSolution:"先看影子位置：x=R cosθ。\nP 的向心加速度大小 a_c=v²/R=Rω²，方向永遠指向圓心；影子只沿水平方向移動，所以只取水平分量：a_x=-a_c cosθ=-Rω²cosθ。\n因為 x=R cosθ，所以 a_x=-ω²x。負號表示加速度方向和位移相反。\nP 在圓的最上方時，x=0，向心加速度垂直向下、沒有水平分量，因此 a_x=0；影子還在，只是落在圓心的水平位置。",
+  correctSolution:"先看影子位置：x=R cosθ。\nP 的向心加速度大小 a_c=v²/R=Rω²=vω，方向永遠指向圓心；影子只沿水平方向移動，所以只取水平分量：a_x=-a_c cosθ=-Rω²cosθ。\n因為 x=R cosθ，所以 a_x=-ω²x。負號表示加速度方向和位移相反。\nP 在圓的最上方時，x=0，向心加速度垂直向下、沒有水平分量，因此 a_x=0；影子還在，只是落在圓心的水平位置。\n"+PHYSICS_SHM_DIRECTION_SOLUTION,
   errorType:"概念不懂",
-  conceptNote:"【關鍵觀念】參考圓上的點做圓周運動，影子只看水平投影；位置、速度、加速度都要取水平分量。\n【錯在哪】把 P 的完整向心加速度，直接當成影子的水平加速度。\n【下次提醒】先問自己：現在要的是完整向量，還是 x 分量？P 在最上方／最下方時 a_x=0；P 在最右／最左時 |a_x| 最大。\n【費曼檢查】不用看答案，講一次為什麼 a_x=-ω²x 的負號代表加速度永遠把影子拉回平衡點。"
+  conceptNote:"【關鍵觀念】參考圓上的點做圓周運動，影子只看水平投影；位置、速度、加速度都要取水平分量。\n【錯在哪】把 P 的完整向心加速度，直接當成影子的水平加速度。\n【下次提醒】先問自己：現在要的是完整向量，還是 x 分量？P 在最上方／最下方時 a_x=0；P 在最右／最左時 |a_x| 最大。\n"+PHYSICS_SHM_DIRECTION_NOTE+"\n【費曼檢查】不用看答案，講一次為什麼 a_x=-ω²x 的負號代表加速度永遠把影子拉回平衡點。"
 };
 function ensurePhysicsShmMistakeSeed(){
   if(!S.seedVersions||typeof S.seedVersions!=="object") S.seedVersions={};
-  if(Number(S.seedVersions.physicsShmMistake)>=PHYSICS_SHM_MISTAKE_SEED_VERSION) return false;
+  var seededVersion=Number(S.seedVersions.physicsShmMistake)||0;
+  if(seededVersion>=PHYSICS_SHM_MISTAKE_SEED_VERSION) return false;
   var prev=S.mistakes.filter(function(m){ return String(m.problem||"").trim()===PHYSICS_SHM_MISTAKE.problem; })[0];
   if(prev){
     ["topic","myAnswer","correctSolution","errorType","conceptNote"].forEach(function(k){
       if(!String(prev[k]||"").trim()) prev[k]=PHYSICS_SHM_MISTAKE[k];
     });
-  }else{
+    if(String(prev.correctSolution).indexOf("cosθ>0")<0) prev.correctSolution+="\n"+PHYSICS_SHM_DIRECTION_SOLUTION;
+    if(String(prev.conceptNote).indexOf("【方向判斷】")<0) prev.conceptNote+="\n"+PHYSICS_SHM_DIRECTION_NOTE;
+  }else if(seededVersion<1){
     S.mistakes.unshift({id:uid(),topic:PHYSICS_SHM_MISTAKE.topic,problem:PHYSICS_SHM_MISTAKE.problem,
       myAnswer:PHYSICS_SHM_MISTAKE.myAnswer,correctSolution:PHYSICS_SHM_MISTAKE.correctSolution,
       errorType:PHYSICS_SHM_MISTAKE.errorType,conceptNote:PHYSICS_SHM_MISTAKE.conceptNote,
